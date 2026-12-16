@@ -5,6 +5,9 @@ enum DexRoute: Hashable {
     case entry(EntryKind, String)
     case sources
     case skins
+    case recipes
+    case recipe(String)
+    case cook(String)
     case account
 }
 

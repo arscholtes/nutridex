@@ -14,6 +14,11 @@ running version has no entry here.
 - Sign in on the iPhone, iPad and Mac apps with Apple, Google or an emailed code, from the new Account screen. What
   you unlock and the skin you wear follow your account to every device you sign in on.
 - Sign out, or delete your account and everything on it, from the app's Account screen.
+- Cook along with a recipe. Open a recipe and press Cook along to go through it a stage at a time: what to gather,
+  each step with what it does to what is in the food, then "I cooked it". Saying so counts every food in it as had.
+  The arrow keys and a sideways swipe move between stages.
+- Recipes on iPhone, iPad and Mac. The apps now list the recipes NutriDex ships with, show each as its grid, and
+  cook along with it. On the apps, "I cooked it" counts on that device and goes to your record with the next Upload.
 
 ### Changed
 
@@ -21,6 +26,8 @@ running version has no entry here.
   goes up the moment you do. Signing out leaves your account's foods behind on the account, not on the device.
 - What the apps' notice says is stored about you now covers your account's email address and the sign-in this
   device keeps.
+- Recipes no longer hide. A recipe shows even when it holds a food you have never had; that food is marked
+  "Not had yet", and its entry opens once you have had it.
 - NutriDex now keeps each time you have a food, not only the first. Nothing looks different yet; it is what
   research tiers will be worked out from. Downloading your data lists every one.
 
