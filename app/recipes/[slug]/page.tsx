@@ -10,7 +10,7 @@ import { deleteRecipeAction } from "../../actions.ts";
 export default async function RecipePageRoute({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const { revealed, account } = await viewer();
-  const page = await recipePage(slug, { owner: account?.owner ?? null, foods: revealed.foods });
+  const page = await recipePage(slug, account?.owner ?? null);
   if (!page) notFound();
   // A page with an owner loaded, so it is this person's own.
   const mine = page.owner === null ? undefined : (await ownedRecipes(page.owner)).find((r) => r.slug === slug);

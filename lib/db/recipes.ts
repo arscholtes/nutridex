@@ -39,16 +39,16 @@ export type RecipePage = {
 };
 
 /**
- * A saved recipe as its page shows it: the grid and the profile, both from one loaded RecipeInput.
+ * A saved recipe as its page shows it: the grid and the profile, both from one loaded RecipeInput. It shows whatever
+ * is in it, as `listRecipes` does; marking the foods someone has never had is the screen's job.
  * @param slug [string] the recipe's slug
- * @param reader [{ owner: string | null; foods: Set<string> }] who is asking, and the foods they may see
- * @return [Promise<RecipePage | null>] null when no recipe has that slug, when it is someone else's, or when it holds a food the reader has not found
+ * @param reader [string | null] the signed-in person asking, or null for nobody
+ * @return [Promise<RecipePage | null>] null when no recipe has that slug, or when it is someone else's
  */
-export async function recipePage(slug: string, reader: { owner: string | null; foods: Set<string> }, q: Sql = sql): Promise<RecipePage | null> {
+export async function recipePage(slug: string, reader: string | null, q: Sql = sql): Promise<RecipePage | null> {
   const [row] = await q<{ id: string; name: string; servings: number; owner: string | null }[]>`select id, name, servings, owner_id as owner from recipe where slug = ${slug}`;
-  if (!row || (row.owner !== null && row.owner !== reader.owner)) return null;
+  if (!row || (row.owner !== null && row.owner !== reader)) return null;
   const recipe = await loadRecipe(slug, q);
-  if (recipe.ingredients.some((i) => !reader.foods.has(i.ingredientSlug))) return null;
   const titles = await q<{ position: number; title: string | null }[]>`select position, title from recipe_step where recipe_id = ${row.id}`;
   const stepTitles = Object.fromEntries(titles.map((t) => [t.position, t.title ?? `Step ${t.position}`]));
   return pageOf({ slug, name: row.name, servings: row.servings, owner: row.owner }, recipe, stepTitles, q);

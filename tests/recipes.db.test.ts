@@ -106,16 +106,16 @@ describe("whose a recipe is", () => {
       expect((await listRecipes(ALL, ANA, tx)).map((r) => r.slug)).toContain(slug);
       expect((await listRecipes(ALL, BEN, tx)).map((r) => r.slug)).not.toContain(slug);
       expect((await listRecipes(ALL, null, tx)).map((r) => r.slug)).not.toContain(slug);
-      expect((await recipePage(slug, { owner: ANA, foods: ALL }, tx))!.owner).toBe(ANA);
+      expect((await recipePage(slug, ANA, tx))!.owner).toBe(ANA);
     });
   });
 
   test("its page loads for them, and for anyone else it is as if there were no such recipe", async () => {
     await inRolledBackTransaction(async (tx) => {
       const slug = await saveRecipe(DRAFT, ALL, ANA, tx);
-      expect(await recipePage(slug, { owner: ANA, foods: ALL }, tx)).not.toBeNull();
-      expect(await recipePage(slug, { owner: BEN, foods: ALL }, tx)).toBeNull();
-      expect(await recipePage(slug, { owner: null, foods: ALL }, tx)).toBeNull();
+      expect(await recipePage(slug, ANA, tx)).not.toBeNull();
+      expect(await recipePage(slug, BEN, tx)).toBeNull();
+      expect(await recipePage(slug, null, tx)).toBeNull();
     });
   });
 
@@ -124,7 +124,7 @@ describe("whose a recipe is", () => {
       const had = new Set(["carrot"]);
       const listed = (await listRecipes(had, null, tx)).find((r) => r.slug === "juice")!;
       expect(listed.notHad).toBeGreaterThan(0);
-      const page = await recipePage("juice", { owner: null, foods: had }, tx);
+      const page = await recipePage("juice", null, tx);
       expect(page).not.toBeNull();
       expect(page!.grid.rows).toHaveLength(listed.ingredients);
     });
@@ -136,7 +136,7 @@ describe("whose a recipe is", () => {
       const rows = () => tx`select (select count(*)::int from recipe_ingredient ri join recipe r on r.id = ri.recipe_id where r.slug = ${slug}) as ingredients, (select count(*)::int from recipe_step rs join recipe r on r.id = rs.recipe_id where r.slug = ${slug}) as steps`;
       expect(await rows()).toEqual([{ ingredients: 3, steps: 2 }]);
       expect(await deleteRecipe(slug, ANA, tx)).toBe(true);
-      expect(await recipePage(slug, { owner: ANA, foods: ALL }, tx)).toBeNull();
+      expect(await recipePage(slug, ANA, tx)).toBeNull();
       expect(await rows()).toEqual([{ ingredients: 0, steps: 0 }]);
     });
   });
@@ -145,7 +145,7 @@ describe("whose a recipe is", () => {
     await inRolledBackTransaction(async (tx) => {
       const slug = await saveRecipe(DRAFT, ALL, ANA, tx);
       expect(await deleteRecipe(slug, BEN, tx)).toBe(false);
-      expect(await recipePage(slug, { owner: ANA, foods: ALL }, tx)).not.toBeNull();
+      expect(await recipePage(slug, ANA, tx)).not.toBeNull();
       expect(await tx`select owner_id from recipe where slug = 'juice'`).toEqual([{ owner_id: null }]);
       expect(await deleteRecipe("juice", ANA, tx)).toBe(false);
       expect(await tx`select 1 from recipe where slug = 'juice'`).toHaveLength(1);

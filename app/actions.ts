@@ -110,8 +110,8 @@ export async function deleteAccount() {
  */
 export async function cookedRecipe(slug: string): Promise<{ error: string | null; kept: "account" | "browser" | null }> {
   const jar = await cookies();
-  const { revealed, account } = await viewer();
-  const page = await recipePage(slug, { owner: account?.owner ?? null, foods: revealed.foods });
+  const account = await signedIn();
+  const page = await recipePage(slug, account?.owner ?? null);
   if (!page) return { error: "That recipe is not here any more.", kept: null };
   const catches = cookedCatches(page, new Date().toISOString());
   if (account) {
