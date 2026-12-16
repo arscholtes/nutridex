@@ -239,8 +239,8 @@ final class DexGame {
     }
 
     private func settle(as account: Account) async throws {
-        // Foods on a device that has had no account were uploaded, if at all, to no one's record.
-        if transport.account == nil { store.sendEverythingAgain() }
+        // Before the account is remembered, so being closed in between cannot skip it.
+        if transport.account == nil { store.joinAccount() }
         try transport.remember(account)
         signedInEmail = transport.signedInEmail
         await upload()
@@ -252,12 +252,14 @@ final class DexGame {
     /// - Returns: how many foods would be lost, having changed nothing, or 0 once signed out
     func signOut(losingWhatWaits: Bool = false) async -> Int {
         if !losingWhatWaits {
-            await upload()
             if skins.unsent { try? await sendSkin() }
+            // Again for a food marked while the last upload was on its way.
+            repeat { await upload() } while uploadError == nil && foodsWaiting > 0
             if foodsWaiting > 0 { return foodsWaiting }
         }
-        await transport.signOut()
+        // Forgotten before the server is told, so a food marked while it answers is a new one and stays.
         forgetEveryone()
+        await transport.signOut()
         return 0
     }
 
@@ -275,13 +277,14 @@ final class DexGame {
     private var foodsWaiting: Int { Set(store.pending.map(\.food)).count }
 
     private func forgetEveryone() {
-        // Nothing here needs the Keychain to take a new value, so removing the old one cannot be refused.
-        try? transport.remember(nil)
-        signedInEmail = transport.signedInEmail
-        newcomer = nil
-        leftBehind = nil
+        // The foods go first, so being closed in between never leaves them here with nobody's name on them.
         store.forgetEverything()
         skins.forget()
+        // Nothing here needs the Keychain to take a new value, so removing the old one cannot be refused.
+        try? transport.remember(nil)
+        signedInEmail = nil
+        newcomer = nil
+        leftBehind = nil
         queue = []
         queueTotal = 0
         uploadError = nil
@@ -305,9 +308,26 @@ final class DexGame {
             let held = try await send(pending)
             uploadError = held.isEmpty ? nil : "NutriDex does not have \(held.formatted(.list(type: .and))) yet, so it waits here."
             playAwaitingUnlocks()
+        } catch is AnsweredTooLate {
+            return
         } catch {
             uploadError = (error as? EncounterProblem)?.message ?? error.localizedDescription
             signedInEmail = transport.signedInEmail
+        }
+    }
+
+    private struct AnsweredTooLate: Error {}
+
+    /// Asks the server something about the person whose foods are here.
+    /// - Throws: `AnsweredTooLate` when they have gone by the time it answers, so nothing of theirs is put back
+    private func ask<Answer>(_ call: () async throws -> Answer) async throws -> Answer {
+        let asker = transport.account
+        do {
+            let answer = try await call()
+            guard transport.account == asker else { throw AnsweredTooLate() }
+            return answer
+        } catch {
+            throw transport.account == asker ? error : AnsweredTooLate()
         }
     }
 
@@ -318,7 +338,7 @@ final class DexGame {
         var held: [String] = []
         while !items.isEmpty {
             do {
-                let response = try await transport.upload(items)
+                let response = try await ask { try await transport.upload(items) }
                 store.merge(response.encounters)
                 store.sent(pending.filter { !held.contains($0.food) })
                 break
@@ -342,16 +362,20 @@ final class DexGame {
             if skins.unsent {
                 try await sendSkin()
             } else {
-                skins.received(try await transport.fetchSkin())
+                skins.received(try await ask { try await transport.fetchSkin() })
                 skinProblem = nil
             }
+        } catch is AnsweredTooLate {
+            return
         } catch {
             skinProblem = (error as? EncounterProblem)?.message ?? error.localizedDescription
         }
         do {
-            store.merge(try await transport.fetch())
+            store.merge(try await ask { try await transport.fetch() })
             syncProblem = nil
             playAwaitingUnlocks()
+        } catch is AnsweredTooLate {
+            return
         } catch {
             syncProblem = (error as? EncounterProblem)?.message ?? error.localizedDescription
         }
@@ -365,13 +389,15 @@ final class DexGame {
         guard isSignedIn else { return }
         do {
             try await sendSkin()
+        } catch is AnsweredTooLate {
+            return
         } catch {
             skinProblem = (error as? EncounterProblem)?.message ?? error.localizedDescription
         }
     }
 
     private func sendSkin() async throws {
-        try await transport.saveSkin(skins.skin.id)
+        try await ask { try await transport.saveSkin(skins.skin.id) }
         skins.sent()
         skinProblem = nil
     }

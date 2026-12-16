@@ -18,6 +18,7 @@ struct EncounterRecord: Codable, Equatable {
 final class EncounterStore {
     private static let key = "encounterRecords"
     private static let cookedKey = "cookedCatches"
+    private static let joinedKey = "hasHadAccount"
 
     private let defaults: UserDefaults
     private(set) var records: [String: EncounterRecord]
@@ -31,13 +32,15 @@ final class EncounterStore {
         records = Self.read([String: EncounterRecord].self, Self.key, from: defaults) ?? [:]
     }
 
+    private static func unreadable(_ key: String) -> String { "\(key).unreadable" }
+
     private static func read<Kept: Decodable>(_ type: Kept.Type, _ key: String, from defaults: UserDefaults) -> Kept? {
         guard let saved = defaults.data(forKey: key) else { return nil }
         do {
             return try JSONDecoder().decode(type, from: saved)
         } catch {
             // The next save replaces what is under the key, so the unreadable copy is moved where it survives.
-            defaults.set(saved, forKey: "\(key).unreadable")
+            defaults.set(saved, forKey: unreadable(key))
             Logger(subsystem: "NutriDex", category: "encounters").error("what this device kept as \(key) could not be read and was kept aside: \(error)")
             return nil
         }
@@ -107,12 +110,19 @@ final class EncounterStore {
     func forgetEverything() {
         records = [:]
         cooked = []
+        for key in [Self.key, Self.cookedKey] { defaults.removeObject(forKey: Self.unreadable(key)) }
         save()
     }
 
-    /// Puts every food here back in line to be uploaded, for a device whose foods have never been on an account.
-    func sendEverythingAgain() {
-        for food in records.keys { records[food]?.uploadedAt = nil }
+    /// Readies the foods here for an account this device did not hold until now. On a device that has never had one,
+    /// foods marked uploaded went to no one's record, so they all go up. After that, they were an earlier person's.
+    func joinAccount() {
+        if defaults.bool(forKey: Self.joinedKey) {
+            records = records.filter { $0.value.uploadedAt == nil }
+        } else {
+            for food in records.keys { records[food]?.uploadedAt = nil }
+            defaults.set(true, forKey: Self.joinedKey)
+        }
         save()
     }
 

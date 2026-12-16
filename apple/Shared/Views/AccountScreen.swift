@@ -33,7 +33,7 @@ struct AccountScreen: View {
                 Button("Sign out and lose them", role: .destructive) { Task { _ = await game.signOut(losingWhatWaits: true) } }
                 Button("Stay signed in", role: .cancel) {}
             } message: {
-                Text("NutriDex could not be reached, so they are only on this device. Signing out removes them for good.")
+                Text("\(game.uploadError ?? "They are only on this device.") Signing out removes them for good.")
             }
             .confirmationDialog("Delete your account?", isPresented: $confirmingDelete, titleVisibility: .visible) {
                 Button("Delete account and everything on it", role: .destructive) {

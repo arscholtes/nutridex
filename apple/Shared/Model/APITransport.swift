@@ -148,8 +148,9 @@ extension APITransport: AccountTransport {
 
     /// Signs this device out. The session is forgotten here even when the server cannot be reached; there it lapses on its own.
     func signOut() async {
-        defer { sessions.clear() }
-        guard let session = sessions.current() else { return }
+        let ending = sessions.current()
+        sessions.clear()
+        guard let session = ending else { return }
         _ = try? await call("DELETE", "api/v1/session", nil, bearer: session.token)
     }
 

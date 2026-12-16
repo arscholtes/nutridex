@@ -83,21 +83,23 @@ export async function recordEncounters(items: CatchItem[], owner: string | null 
   const recipeIds = new Map(inRecipes.map((r) => [`${r.food} in ${r.recipe}`, r.id]));
   const misplaced = items.flatMap((i) => (i.recipe && !recipeIds.has(`${i.food} in ${i.recipe}`) ? [`${i.food} in ${i.recipe}`] : []));
   if (misplaced.length > 0) return { added: [], unknown, misplaced };
-  const added: string[] = [];
-  for (const item of items.filter((i) => ids.has(i.food))) {
+  const fresh = new Set<string>();
+  // Always in food order, so two devices writing to one record wait for each other instead of deadlocking.
+  const known = items.filter((i) => ids.has(i.food)).sort((a, b) => (a.food < b.food ? -1 : a.food > b.food ? 1 : 0));
+  for (const item of known) {
     // xmax is 0 only on a row this statement inserted, which is how a new food is told from one already owned.
     const [owned] = await q<{ id: string; fresh: boolean }[]>`
       insert into encounter (ingredient_id, encountered_at, owner_id) values (${ids.get(item.food)!}, ${item.encounteredAt}, ${owner})
       on conflict on constraint encounter_owner_ingredient
       do update set encountered_at = least(encounter.encountered_at, excluded.encountered_at)
       returning id, (xmax = 0) as fresh`;
-    if (owned.fresh && !added.includes(item.food)) added.push(item.food);
+    if (owned.fresh) fresh.add(item.food);
     await q`
       insert into catch (encounter_id, caught_at, form, recipe_id)
       values (${owned.id}, ${item.encounteredAt}, ${item.form ?? null}, ${item.recipe ? recipeIds.get(`${item.food} in ${item.recipe}`)! : null})
       on conflict on constraint catch_encounter_caught_at do nothing`;
   }
-  return { added, unknown, misplaced: [] };
+  return { added: [...new Set(items.map((i) => i.food))].filter((food) => fresh.has(food)), unknown, misplaced: [] };
 }
 
 /**
