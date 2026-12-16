@@ -9,7 +9,7 @@ import { cookedCatches } from "../lib/cook-along.ts";
 import { parseProvider, providerStart, requestCode, verifyCode } from "../lib/auth/sign-in.ts";
 import { saveSkin } from "../lib/db/preferences.ts";
 import { deleteRecipe, InvalidRecipe, recipePage, saveRecipe, type RecipeDraft } from "../lib/db/recipes.ts";
-import { endSession, eraseOwner } from "../lib/db/sessions.ts";
+import { endSession, eraseOwner, whileSignedIn } from "../lib/db/sessions.ts";
 import { ACCEPTANCE_COOKIE, appVersion } from "../lib/disclaimer/gate.ts";
 import { parsePending, parseUnlocking, PENDING_COOKIE, privateCookie, PROOF_COOKIE, SESSION_COOKIE, SKIN_COOKIE, UNLOCKING_COOKIE, withPending } from "../lib/encounter-cookies.ts";
 import { parseSkin } from "../lib/skins.ts";
@@ -30,6 +30,7 @@ export async function acceptDisclaimer() {
 }
 
 const UNKNOWN_FOOD = "That is not a food in the Dex.";
+const SIGNED_OUT = "You were signed out. Sign in again.";
 
 /**
  * Marks a food as had. Signed in, it goes straight onto your record; otherwise this browser keeps it.
@@ -40,7 +41,9 @@ export async function markEncountered(food: string): Promise<{ error: string | n
   const jar = await cookies();
   const account = await signedIn();
   if (account) {
-    const { added, unknown } = await recordEncounters([{ food, encounteredAt: new Date().toISOString() }], account.owner);
+    const recorded = await whileSignedIn(account.owner, (tx) => recordEncounters([{ food, encounteredAt: new Date().toISOString() }], account.owner, tx));
+    if (!recorded) return { error: SIGNED_OUT };
+    const { added, unknown } = recorded;
     if (unknown.length > 0) return { error: UNKNOWN_FOOD };
     if (added.length > 0) jar.set(UNLOCKING_COOKIE, JSON.stringify([...parseUnlocking(jar.get(UNLOCKING_COOKIE)?.value), ...added]), privateCookie);
     return { error: null };
@@ -115,7 +118,9 @@ export async function cookedRecipe(slug: string): Promise<{ error: string | null
   if (!page) return { error: "That recipe is not here any more.", kept: null };
   const catches = cookedCatches(page, new Date().toISOString());
   if (account) {
-    const { added, unknown, misplaced } = await recordEncounters(catches, account.owner);
+    const recorded = await whileSignedIn(account.owner, (tx) => recordEncounters(catches, account.owner, tx));
+    if (!recorded) return { error: SIGNED_OUT, kept: null };
+    const { added, unknown, misplaced } = recorded;
     if (unknown.length > 0 || misplaced.length > 0) throw new Error(`cooking ${slug} named what the Dex does not hold: ${[...unknown, ...misplaced].join(", ")}`);
     if (added.length > 0) jar.set(UNLOCKING_COOKIE, JSON.stringify([...parseUnlocking(jar.get(UNLOCKING_COOKIE)?.value), ...added]), privateCookie);
     return { error: null, kept: "account" };

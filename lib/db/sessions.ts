@@ -46,15 +46,31 @@ export async function ownerRecord(owner: string, q: Sql = sql): Promise<OwnerRec
 }
 
 /**
+ * Runs a write for someone only while their account exists, as one transaction. It holds their sessions until the
+ * write is done, so deleting the account waits for it and then removes what it wrote.
+ * @param owner [string] the signed-in person
+ * @param work [(tx: Sql) => Promise<T>] the write
+ * @return [Promise<T | null>] what the write returned, or null when the account is gone and nothing ran
+ */
+export async function whileSignedIn<T>(owner: string, work: (tx: Sql) => Promise<T>): Promise<T | null> {
+  const done = await sql.begin(async (tx) => {
+    const held = await tx`select 1 from session where owner_id = ${owner} for share`;
+    return { result: held.length === 0 ? null : await work(tx as unknown as Sql) };
+  });
+  return done.result as T | null;
+}
+
+/**
  * Removes every row one person owns, signs them out everywhere, and removes them from the sign-in service,
  * whose users live in this database's auth schema. All of it happens or none of it does.
  */
 export async function eraseOwner(owner: string, q: Sql = sql): Promise<void> {
   await q.begin(async (tx) => {
+    // First, so it waits for any write `whileSignedIn` is holding the account open for, and the rest removes its rows.
+    await tx`delete from session where owner_id = ${owner}`;
     await tx`delete from encounter where owner_id = ${owner}`;
     await tx`delete from preference where owner_id = ${owner}`;
     await tx`delete from recipe where owner_id = ${owner}`;
-    await tx`delete from session where owner_id = ${owner}`;
     await tx`delete from auth.users where id = ${owner}`;
   });
 }

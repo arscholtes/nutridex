@@ -12,8 +12,10 @@ export const bearer = (request: Request): string | undefined => request.headers.
  * @return [Promise<Session | Response>] who is asking, or the refusal to send back
  */
 export async function caller(request: Request): Promise<Session | Response> {
-  return (await sessionFor(bearer(request))) ?? json(401, { error: "sign in first: send the session token as a bearer token" });
+  return (await sessionFor(bearer(request))) ?? signInFirst();
 }
+
+export const signInFirst = () => json(401, { error: "sign in first: send the session token as a bearer token" });
 
 /** @return [Promise<Record<string, unknown>>] the JSON object a request carries; anything else reads as an empty one */
 export async function sent(request: Request): Promise<Record<string, unknown>> {

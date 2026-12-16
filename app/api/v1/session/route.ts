@@ -20,7 +20,7 @@ export async function POST(request: Request): Promise<Response> {
   if (!proven) return json(400, { error: "send { email, code }, { provider, idToken, nonce } with provider apple or google, or { code, codeVerifier }" });
   if ("error" in proven) return json(401, { error: proven.error });
   const token = await startSession(proven.id, proven.email);
-  return json(200, { token, email: proven.email, expiresAt: new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000).toISOString() });
+  return json(200, { token, email: proven.email, account: proven.id, expiresAt: new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000).toISOString() });
 }
 
 /** Signs this device out. What was saved stays on the account. */

@@ -121,11 +121,20 @@ export type OwnedFood = { food: string; firstHadAt: string; catches: number; for
  * @return [Promise<OwnedFood[]>] each food that record owns, oldest first, with how often it was had and its research tier
  */
 export async function ownedFoods(owner: string | null = null, q: Sql = sql): Promise<OwnedFood[]> {
-  const histories = await foodHistories(owner, q);
-  return (await encounterRows(owner, q)).map((e) => {
-    const history = histories.get(e.food)!;
-    return { food: e.food, firstHadAt: e.encounteredAt, catches: history.catches, forms: history.forms, tier: tierOf(history) };
-  });
+  return (await historyRows(owner, q)).map(({ food, firstHadAt, ...history }) => ({ food, firstHadAt, catches: history.catches, forms: history.forms, tier: tierOf(history) }));
+}
+
+// One query, so a food another device uploads meanwhile is either wholly in the answer or not in it.
+async function historyRows(owner: string | null, q: Sql): Promise<({ food: string; firstHadAt: string } & FoodHistory)[]> {
+  const rows = await q<{ food: string; firstHadAt: string; catches: number; forms: number; cooked: number; recipes: number }[]>`
+    select i.slug as food, e.encountered_at as "firstHadAt", count(c.id)::int as catches, count(distinct c.form)::int as forms,
+      count(c.recipe_id)::int as cooked, count(distinct c.recipe_id)::int as recipes
+    from encounter e join ingredient i on i.id = e.ingredient_id left join catch c on c.encounter_id = e.id
+    where e.owner_id is not distinct from ${owner}
+    group by e.id, i.slug
+    order by e.encountered_at, i.slug`;
+  // Nothing records an opened source yet, so every history says none.
+  return rows.map((r) => ({ ...r, firstHadAt: new Date(r.firstHadAt).toISOString(), sourcesOpened: 0 }));
 }
 
 /**
@@ -133,14 +142,7 @@ export async function ownedFoods(owner: string | null = null, q: Sql = sql): Pro
  * @return [Promise<Map<string, FoodHistory>>] by food slug, what that record has done with each food it owns
  */
 export async function foodHistories(owner: string | null = null, q: Sql = sql): Promise<Map<string, FoodHistory>> {
-  const rows = await q<{ food: string; catches: number; forms: number; cooked: number; recipes: number }[]>`
-    select i.slug as food, count(c.id)::int as catches, count(distinct c.form)::int as forms,
-      count(c.recipe_id)::int as cooked, count(distinct c.recipe_id)::int as recipes
-    from encounter e join ingredient i on i.id = e.ingredient_id left join catch c on c.encounter_id = e.id
-    where e.owner_id is not distinct from ${owner}
-    group by i.slug`;
-  // Nothing records an opened source yet, so every history says none.
-  return new Map(rows.map(({ food, ...counts }) => [food, { ...counts, sourcesOpened: 0 }]));
+  return new Map((await historyRows(owner, q)).map(({ food, firstHadAt: _, ...history }) => [food, history]));
 }
 
 /**

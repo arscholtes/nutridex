@@ -226,11 +226,11 @@
             }
           },
           "422": {
-            "description": "Refused, with the reason",
+            "description": "Nothing was stored; these are the foods at fault",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/RefusedUpload"
                 }
               }
             }
@@ -641,7 +641,8 @@
         "required": [
           "token",
           "email",
-          "expiresAt"
+          "expiresAt",
+          "account"
         ],
         "properties": {
           "token": {
@@ -653,6 +654,11 @@
           "expiresAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "account": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Which account this is. It stays the same however the person signs in, and a new account on the same email has a new one."
           }
         }
       },
@@ -990,6 +996,45 @@
             "type": "array",
             "items": {
               "type": "object"
+            }
+          }
+        }
+      },
+      "RefusedUpload": {
+        "type": "object",
+        "required": [
+          "error",
+          "unknown",
+          "misplaced"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "unknown": {
+            "type": "array",
+            "description": "Foods the Dex does not have. Send the rest without them.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "misplaced": {
+            "type": "array",
+            "description": "Foods named in a recipe this record does not hold. Send them again without the recipe.",
+            "items": {
+              "type": "object",
+              "required": [
+                "food",
+                "recipe"
+              ],
+              "properties": {
+                "food": {
+                  "type": "string"
+                },
+                "recipe": {
+                  "type": "string"
+                }
+              }
             }
           }
         }
