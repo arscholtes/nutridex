@@ -4,7 +4,7 @@ import { DELETE as deleteMe } from "../app/api/v1/me/route.ts";
 import { POST as upload } from "../app/api/v1/me/encounters/route.ts";
 import { sql } from "../lib/db/client.ts";
 import { ownedFoods, recordEncounters } from "../lib/db/encounters.ts";
-import { startSession } from "../lib/db/sessions.ts";
+import { eraseOwner, startSession, whileSignedIn } from "../lib/db/sessions.ts";
 import { withSignInService } from "./helpers/db.ts";
 import { localDatabaseUrl } from "./local-database.ts";
 
@@ -39,17 +39,52 @@ describe("two devices at once", () => {
     expect(await ownedFoods(HAL)).toHaveLength(2);
   });
 
-  test("an account deleted during an upload keeps none of it", async () => {
-    const encounters = Array.from({ length: 500 }, (_, i) => ({ food: i % 2 ? "carrot" : "kale", encounteredAt: at(i) }));
+  test("deleting an account waits for an upload under way, then removes what it wrote", async () => {
+    await withSignInService([HAL], async () => {
+      await startSession(HAL, "hal@example.com");
+      const order: string[] = [];
+      let finish = () => {};
+      let wrote = () => {};
+      const written = new Promise<void>((done) => (wrote = done));
+      const uploading = whileSignedIn(HAL, async (tx) => {
+        await recordEncounters([{ food: "carrot", encounteredAt: at(0) }], HAL, tx);
+        wrote();
+        await new Promise<void>((done) => (finish = done));
+        order.push("uploaded");
+        return true;
+      });
+      await written;
+      const deleting = eraseOwner(HAL).then(() => order.push("deleted"));
+      await new Promise((done) => setTimeout(done, 50));
+      expect(order).toEqual([]);
+      finish();
+      expect(await uploading).toBe(true);
+      await deleting;
+      expect(order).toEqual(["uploaded", "deleted"]);
+      expect((await sql`select count(*)::int as n from encounter where owner_id = ${HAL}`)[0].n).toBe(0);
+    });
+  });
+
+  test("an upload that starts after the account is gone is refused and keeps nothing", async () => {
     await withSignInService([HAL], async () => {
       const token = await startSession(HAL, "hal@example.com");
-      const uploading = upload(call("POST", token, { encounters }));
-      await new Promise((done) => setTimeout(done, 25));
-      const [deleted, uploaded] = [await deleteMe(call("DELETE", token)), await uploading];
+      const [deleted, uploaded] = await Promise.all([deleteMe(call("DELETE", token)), upload(call("POST", token, { encounters: [{ food: "carrot", encounteredAt: at(0) }] }))]);
       expect(deleted.status).toBe(204);
       expect([200, 401]).toContain(uploaded.status);
+      expect(await whileSignedIn(HAL, async () => "ran")).toBeNull();
     });
     expect((await sql`select count(*)::int as n from encounter where owner_id = ${HAL}`)[0].n).toBe(0);
+  });
+
+  test("two devices uploading the same foods in opposite orders both succeed", async () => {
+    const token = await startSession(HAL, "hal@example.com");
+    const slugs = (await sql<{ slug: string }[]>`select slug from ingredient order by slug`).map((r) => r.slug);
+    expect(slugs.length).toBeGreaterThan(10);
+    for (let round = 0; round < 5; round++) {
+      const send = (foods: string[], minute: number) => upload(call("POST", token, { encounters: foods.map((food) => ({ food, encounteredAt: at(minute) })) }));
+      const answers = await Promise.all([send(slugs, round * 2), send([...slugs].reverse(), round * 2 + 1)]);
+      expect(answers.map((a) => a.status)).toEqual([200, 200]);
+    }
   });
 });
 

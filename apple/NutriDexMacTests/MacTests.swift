@@ -252,7 +252,36 @@ struct CompareTests {
 
 /// Stands in for the server, recording what it is sent.
 private final class StubTransport: DexTransport {
-    var signedInEmail: String? = "fay@example.com"
+    /// Who the session kept here signs in as. Like the real one, it counts only while it is theirs whose foods are here.
+    var session: Account? = Account(id: "fay", email: "fay@example.com")
+    var signedInEmail: String? { session?.id == account?.id ? session?.email : nil }
+
+    /// A call held open until `release`, to test what happens meanwhile.
+    enum Call { case fetch, upload, signOut }
+    private var holding: Call?
+    private var arrived: CheckedContinuation<Void, Never>?
+    private var held: CheckedContinuation<Void, Never>?
+
+    /// Holds the next `call` open once it starts.
+    func hold(_ call: Call) { holding = call }
+    /// Waits until the held call has started.
+    func started() async {
+        if held == nil { await withCheckedContinuation { arrived = $0 } }
+    }
+    func release() {
+        held?.resume()
+        held = nil
+    }
+    private func pause(at call: Call) async {
+        guard holding == call else { return }
+        holding = nil
+        await withCheckedContinuation {
+            held = $0
+            arrived?.resume()
+            arrived = nil
+        }
+    }
+
     /// Whose foods the device says it holds, which outlives a session that ran out.
     private(set) var account: Account? = Account(id: "fay", email: "fay@example.com")
     /// Who the server says the next proof belongs to.
@@ -260,22 +289,22 @@ private final class StubTransport: DexTransport {
     func googleStart(challenge: String) throws -> URL { URL(string: "https://dex.test/start")! }
     func requestCode(email: String) async throws {}
     func signIn(_ proof: SignInProof) async throws -> Account {
-        signedInEmail = proves.email
+        session = proves
         return proves
     }
     func remember(_ new: Account?) { account = new }
-    func signOut() async { signedInEmail = nil }
+    func signOut() async {
+        session = nil
+        await pause(at: .signOut)
+    }
     func deleteAccount() async throws {
-        if let failure {
-            signedInEmail = nil
-            throw failure
-        }
-        signedInEmail = nil
+        session = nil
+        if let failure { throw failure }
     }
 
     /// The server's side of a session that ran out: every call is refused, and the device reads as signed out.
     func sessionRunsOut() {
-        signedInEmail = nil
+        session = nil
         failure = EncounterProblem("You were signed out. Sign in again.")
     }
 
@@ -298,7 +327,9 @@ private final class StubTransport: DexTransport {
         recipes.append(items.map(\.recipe))
         let added = items.map(\.food).filter { !serverFoods.contains($0) }
         serverFoods += added
-        return UploadResponse(new: added, encounters: serverFoods.map(Self.row))
+        let answer = UploadResponse(new: added, encounters: serverFoods.map(Self.row))
+        await pause(at: .upload)
+        return answer
     }
 
     var serverSkin: String?
@@ -318,7 +349,9 @@ private final class StubTransport: DexTransport {
 
     func fetch() async throws -> [ServerEncounter] {
         if let failure { throw failure }
-        return serverFoods.map(Self.row)
+        let answer = serverFoods.map(Self.row)
+        await pause(at: .fetch)
+        return answer
     }
 
     private static func row(_ food: String) -> ServerEncounter {
@@ -765,7 +798,7 @@ struct AccountTests {
     private func signedOutGame() -> (DexGame, StubTransport) {
         let defaults = UserDefaults(suiteName: "nutridex-tests-\(UUID().uuidString)")!
         let transport = StubTransport()
-        transport.signedInEmail = nil
+        transport.session = nil
         transport.remember(nil)
         return (DexGame(store: EncounterStore(defaults: defaults), transport: transport, skins: SkinStore(defaults: defaults)), transport)
     }
@@ -902,6 +935,81 @@ struct AccountTests {
         #expect(!game.store.isRevealed(.ingredient, "kale"))
         #expect(transport.uploads.isEmpty)
         #expect(transport.account == bob)
+    }
+
+    @Test func anAnswerThatArrivesAfterSigningOutPutsNothingBack() async throws {
+        let (game, transport) = try await faysGame()
+        transport.hold(.fetch)
+        let syncing = Task { await game.sync() }
+        await transport.started()
+        #expect(await game.signOut() == 0)
+        transport.release()
+        await syncing.value
+        #expect(game.store.records.isEmpty)
+
+        bobArrives(transport)
+        try await game.signIn(code)
+        #expect(transport.uploads.isEmpty)
+        #expect(game.store.records.isEmpty)
+    }
+
+    @Test func anUploadAnsweredAfterSigningOutPutsNothingBack() async throws {
+        let (game, transport) = try await faysGame()
+        game.store.encounter(food: "carrot")
+        transport.hold(.upload)
+        let uploading = Task { await game.upload() }
+        await transport.started()
+        #expect(await game.signOut(losingWhatWaits: true) == 0)
+        transport.release()
+        await uploading.value
+        #expect(game.store.records.isEmpty)
+        #expect(game.unlocking == nil)
+    }
+
+    @Test func anAnswerThatArrivesAfterDeletingTheAccountPutsNothingBack() async throws {
+        let (game, transport) = try await faysGame()
+        transport.hold(.fetch)
+        let syncing = Task { await game.sync() }
+        await transport.started()
+        try await game.deleteAccount()
+        transport.release()
+        await syncing.value
+        #expect(game.store.records.isEmpty)
+    }
+
+    @Test func aFoodMarkedWhileSigningOutIsKept() async throws {
+        let (game, transport) = try await faysGame()
+        transport.hold(.signOut)
+        let leaving = Task { await game.signOut() }
+        await transport.started()
+        game.store.encounter(food: "egg")
+        transport.release()
+        #expect(await leaving.value == 0)
+        #expect(game.store.pending.map(\.food) == ["egg"])
+        #expect(!game.store.isRevealed(.ingredient, "kale"))
+    }
+
+    @Test func aDeviceThatHasHadAnAccountNeverSendsThatPersonsUploadedFoodsToAnother() async throws {
+        let (game, transport) = try await faysGame()
+        transport.session = nil
+        transport.remember(nil)
+        #expect(game.store.isRevealed(.ingredient, "kale"))
+
+        bobArrives(transport)
+        try await game.signIn(code)
+        #expect(transport.uploads.isEmpty)
+        #expect(!game.store.isRevealed(.ingredient, "kale"))
+    }
+
+    @Test func signingOutForgetsWhatCouldNotBeReadToo() async throws {
+        let defaults = UserDefaults(suiteName: "unreadable-\(UUID().uuidString)")!
+        defaults.set(Data("not a list".utf8), forKey: "cookedCatches")
+        defaults.set(Data("not a record".utf8), forKey: "encounterRecords")
+        let game = DexGame(store: EncounterStore(defaults: defaults), transport: StubTransport(), skins: SkinStore(defaults: defaults))
+        #expect(defaults.data(forKey: "cookedCatches.unreadable") != nil)
+        #expect(await game.signOut() == 0)
+        #expect(defaults.data(forKey: "cookedCatches.unreadable") == nil)
+        #expect(defaults.data(forKey: "encounterRecords.unreadable") == nil)
     }
 
     @Test func someoneElseIsAskedBeforeYourWaitingFoodsAreLost() async throws {
