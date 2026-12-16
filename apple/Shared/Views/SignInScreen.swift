@@ -18,8 +18,12 @@ struct SignInScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Sign in").font(.dex(.largeTitle, weight: .heavy)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
-                Note(text: "What you unlock and the skin you wear are kept on your account, so every device you sign in on shows the same Dex.")
+                Text(game.lapsed == nil ? "Sign in" : "Sign in again").font(.dex(.largeTitle, weight: .heavy)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+                if let lapsed = game.lapsed {
+                    Note(text: "The sign-in for \(lapsed.email) ran out. Your foods are still on this device, and anything new goes up once you sign back in.")
+                } else {
+                    Note(text: "What you unlock and the skin you wear are kept on your account, so every device you sign in on shows the same Dex.")
+                }
                 SignInWithAppleButton(.signIn) { request in
                     nonce = AppleNonce.make()
                     request.requestedScopes = [.email]
@@ -43,6 +47,13 @@ struct SignInScreen: View {
         }
         .background(Theme.screen)
         .disabled(working)
+        // Only its two buttons close it, so the question is always answered.
+        .alert("This device has someone else's foods", isPresented: .init(get: { game.leftBehind != nil }, set: { _ in }), presenting: game.leftBehind) { _ in
+            Button("Lose them and sign in", role: .destructive) { Task { await run { try await game.takeOver() } } }
+            Button("Cancel", role: .cancel) { Task { await game.backOut() } }
+        } message: { left in
+            Text("\(left.foods) \(left.foods == 1 ? "food" : "foods") marked by \(left.email) have not been uploaded. Signing in as you removes them from this device for good. To keep them, cancel and let that person sign in first.")
+        }
     }
 
     @ViewBuilder private var emailFields: some View {
@@ -108,7 +119,7 @@ struct SignInScreen: View {
         do {
             try await work()
             problem = nil
-            if dismissing, closesWhenDone { dismiss() }
+            if dismissing, closesWhenDone, game.leftBehind == nil { dismiss() }
         } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
             return
         } catch {

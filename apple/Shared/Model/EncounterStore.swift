@@ -18,7 +18,6 @@ struct EncounterRecord: Codable, Equatable {
 final class EncounterStore {
     private static let key = "encounterRecords"
     private static let cookedKey = "cookedCatches"
-    private static let unreadableKey = "encounterRecords.unreadable"
 
     private let defaults: UserDefaults
     private(set) var records: [String: EncounterRecord]
@@ -28,18 +27,19 @@ final class EncounterStore {
     /// - Parameter defaults: where this device keeps its copy
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        cooked = defaults.data(forKey: Self.cookedKey).flatMap { try? JSONDecoder().decode([UploadItem].self, from: $0) } ?? []
-        guard let saved = defaults.data(forKey: Self.key) else {
-            records = [:]
-            return
-        }
+        cooked = Self.read([UploadItem].self, Self.cookedKey, from: defaults) ?? []
+        records = Self.read([String: EncounterRecord].self, Self.key, from: defaults) ?? [:]
+    }
+
+    private static func read<Kept: Decodable>(_ type: Kept.Type, _ key: String, from defaults: UserDefaults) -> Kept? {
+        guard let saved = defaults.data(forKey: key) else { return nil }
         do {
-            records = try JSONDecoder().decode([String: EncounterRecord].self, from: saved)
+            return try JSONDecoder().decode(type, from: saved)
         } catch {
             // The next save replaces what is under the key, so the unreadable copy is moved where it survives.
-            defaults.set(saved, forKey: Self.unreadableKey)
-            Logger(subsystem: "NutriDex", category: "encounters").error("this device's record could not be read and was kept aside: \(error)")
-            records = [:]
+            defaults.set(saved, forKey: "\(key).unreadable")
+            Logger(subsystem: "NutriDex", category: "encounters").error("what this device kept as \(key) could not be read and was kept aside: \(error)")
+            return nil
         }
     }
 
@@ -103,9 +103,16 @@ final class EncounterStore {
         Dex.bundled.cards.filter { $0.kind == .ingredient && records[$0.slug]?.uploadedAt != nil && records[$0.slug]?.celebrated == false }
     }
 
-    /// Forgets every food the account holds, keeping only what still waits to upload. Signing out does this.
-    func forgetUploaded() {
-        records = records.filter { $0.value.uploadedAt == nil }
+    /// Forgets every food, so the next person here starts with none of them.
+    func forgetEverything() {
+        records = [:]
+        cooked = []
+        save()
+    }
+
+    /// Puts every food here back in line to be uploaded, for a device whose foods have never been on an account.
+    func sendEverythingAgain() {
+        for food in records.keys { records[food]?.uploadedAt = nil }
         save()
     }
 

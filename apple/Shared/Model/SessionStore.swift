@@ -5,7 +5,15 @@ import Security
 struct Session: Codable, Equatable {
     let token: String
     let email: String
+    /// The id of the account it signs in to.
+    let account: String
     let expiresAt: Date
+}
+
+/// The account a device's foods belong to. The id tells two accounts apart even when they share an email.
+struct Account: Codable, Equatable {
+    let id: String
+    let email: String
 }
 
 /// Where this device keeps its session: the Keychain, on this device only and never in a backup.
@@ -18,22 +26,47 @@ struct SessionStore {
 
     /// - Returns: the session, or nil when signed out or when the stored one has expired
     func current(now: Date = .now) -> Session? {
-        var query = item
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var found: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess, let data = found as? Data,
-              let session = try? Self.decoder.decode(Session.self, from: data), session.expiresAt > now
-        else { return nil }
+        guard let session = read(Session.self, "session"), session.expiresAt > now else { return nil }
         return session
+    }
+
+    /// Whose foods this device holds. It outlives a session that ran out, so the next person to sign in is told apart.
+    var account: Account? { read(Account.self, "account") }
+
+    /// - Parameter account: whose foods this device holds from now on, or nil once it holds nobody's
+    /// - Throws: `EncounterProblem` when the Keychain refuses it
+    func remember(_ account: Account?) throws {
+        guard let account else {
+            SecItemDelete(item("account") as CFDictionary)
+            return
+        }
+        try keep(account, "account")
     }
 
     /// Keeps a session, replacing any already kept.
     /// - Throws: `EncounterProblem` when the Keychain refuses it
     func save(_ session: Session) throws {
-        let data = try Self.encoder.encode(session)
-        SecItemDelete(item as CFDictionary)
-        var add = item
+        try keep(session, "session")
+    }
+
+    /// Ends the session on this device. Whose foods it holds is still remembered.
+    func clear() {
+        SecItemDelete(item("session") as CFDictionary)
+    }
+
+    private func read<Kept: Decodable>(_ type: Kept.Type, _ name: String) -> Kept? {
+        var query = item(name)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var found: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess, let data = found as? Data else { return nil }
+        return try? Self.decoder.decode(type, from: data)
+    }
+
+    private func keep(_ value: some Encodable, _ name: String) throws {
+        let data = try Self.encoder.encode(value)
+        SecItemDelete(item(name) as CFDictionary)
+        var add = item(name)
         add[kSecValueData as String] = data
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let status = SecItemAdd(add as CFDictionary, nil)
@@ -42,13 +75,8 @@ struct SessionStore {
         }
     }
 
-    /// Signs this device out by forgetting the session.
-    func clear() {
-        SecItemDelete(item as CFDictionary)
-    }
-
-    private var item: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: "session"]
+    private func item(_ name: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: name]
     }
 
     private static let encoder: JSONEncoder = {

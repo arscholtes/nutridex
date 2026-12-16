@@ -9,7 +9,7 @@ struct MacSessionStoreTests {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
 
     @Test func aSavedSessionReadsBackAndClears() throws {
-        let saved = Session(token: "t1", email: "fay@example.com", expiresAt: now.addingTimeInterval(86_400))
+        let saved = Session(token: "t1", email: "fay@example.com", account: "fay", expiresAt: now.addingTimeInterval(86_400))
         try store.save(saved)
         #expect(store.current(now: now) == saved)
         store.clear()

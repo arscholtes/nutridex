@@ -923,7 +923,7 @@ struct AccountTests {
         #expect(transport.account?.id == "fay")
 
         try await game.signIn(code)
-        await game.takeOver()
+        try await game.takeOver()
         #expect(game.signedInEmail == "bob@example.com")
         #expect(game.leftBehind == nil)
         #expect(game.store.records.isEmpty)

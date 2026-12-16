@@ -9,7 +9,7 @@ struct SessionStoreTests {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
 
     func session(token: String, expiresIn seconds: TimeInterval) -> Session {
-        Session(token: token, email: "fay@example.com", expiresAt: now.addingTimeInterval(seconds))
+        Session(token: token, email: "fay@example.com", account: "fay", expiresAt: now.addingTimeInterval(seconds))
     }
 
     @Test func aSavedSessionReadsBack() throws {
@@ -44,13 +44,13 @@ struct SessionStoreTests {
     }
 
     @Test func whoseFoodsThisDeviceHoldsOutlivesTheSessionUntilForgotten() throws {
-        defer { store.clear(); store.remember(nil) }
+        defer { store.clear(); try? store.remember(nil) }
         let fay = Account(id: "fay", email: "fay@example.com")
         try store.save(session(token: "t1", expiresIn: 86_400))
-        store.remember(fay)
+        try store.remember(fay)
         store.clear()
         #expect(store.account == fay)
-        store.remember(nil)
+        try store.remember(nil)
         #expect(store.account == nil)
     }
 }

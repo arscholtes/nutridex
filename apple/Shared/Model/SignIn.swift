@@ -60,9 +60,13 @@ enum SignInProof {
 protocol AccountTransport {
     /// The email of the session kept on this device, or nil when signed out.
     var signedInEmail: String? { get }
+    /// Whose foods this device holds, which outlives a session that ran out; nil when it holds nobody's.
+    var account: Account? { get }
+    func remember(_ account: Account?) throws
     func googleStart(challenge: String) throws -> URL
     func requestCode(email: String) async throws
-    func signIn(_ proof: SignInProof) async throws
+    /// - Returns: the account the proof belongs to, now signed in on this device
+    func signIn(_ proof: SignInProof) async throws -> Account
     func signOut() async
     func deleteAccount() async throws
 }

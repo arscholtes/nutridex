@@ -23,7 +23,10 @@ running version has no entry here.
 ### Changed
 
 - The apps no longer share one passcode: uploading now asks you to sign in, and anything you marked before then
-  goes up the moment you do. Signing out leaves your account's foods behind on the account, not on the device.
+  goes up the moment you do. Signing out sends what is still waiting, then clears this device; if it cannot send
+  something, it says how many foods would be lost and asks first.
+- If your sign-in runs out, your Dex stays on the device until you sign back in. If someone else signs in there
+  instead, they see nothing of yours, and are asked first when foods of yours were never uploaded.
 - What the apps' notice says is stored about you now covers your account's email address and the sign-in this
   device keeps.
 - Recipes no longer hide. A recipe shows even when it holds a food you have never had; that food is marked

@@ -61,12 +61,28 @@ struct APITransportTests {
     }
 
     func signIn() throws {
-        try sessions.save(Session(token: "t1", email: "fay@example.com", expiresAt: .now.addingTimeInterval(86_400)))
+        try sessions.save(Session(token: "t1", email: "fay@example.com", account: "fay", expiresAt: .now.addingTimeInterval(86_400)))
+        try sessions.remember(Account(id: "fay", email: "fay@example.com"))
+    }
+
+    func forget() {
+        sessions.clear()
+        try? sessions.remember(nil)
+    }
+
+    @Test func aSessionForSomeoneElseSendsNothingOfYours() async throws {
+        try signIn()
+        defer { forget() }
+        try sessions.save(Session(token: "t2", email: "bob@example.com", account: "bob", expiresAt: .now.addingTimeInterval(86_400)))
+
+        #expect(transport().signedInEmail == nil)
+        await #expect(throws: EncounterProblem.signedOut) { try await transport().upload([UploadItem(food: "carrot", encounteredAt: .now)]) }
+        #expect(RecordingProtocol.seen.isEmpty)
     }
 
     @Test func uploadSendsYourFoodsToYourAccount() async throws {
         try signIn()
-        defer { sessions.clear() }
+        defer { forget() }
         RecordingProtocol.answer = (200, #"{"new":["carrot"],"foods":[\#(carrot)]}"#)
         let item = UploadItem(food: "carrot", encounteredAt: Date(timeIntervalSince1970: 1_800_000_000))
 
@@ -82,7 +98,7 @@ struct APITransportTests {
 
     @Test func yourFoodsAndSkinComeFromYourRecord() async throws {
         try signIn()
-        defer { sessions.clear() }
+        defer { forget() }
         RecordingProtocol.answer = (200, #"{"email":"fay@example.com","skin":"yellow","rank":"Taster","foods":[\#(carrot)]}"#)
 
         let foods = try await transport().fetch()
@@ -95,7 +111,7 @@ struct APITransportTests {
 
     @Test func yourSkinIsSavedToYourAccount() async throws {
         try signIn()
-        defer { sessions.clear() }
+        defer { forget() }
         RecordingProtocol.answer = (200, #"{"skin":"yellow"}"#)
 
         try await transport().saveSkin("yellow")
@@ -109,8 +125,7 @@ struct APITransportTests {
         try signIn()
         RecordingProtocol.answer = (401, #"{"error":"Sign in again."}"#)
 
-        sessions.remember(Account(id: "fay", email: "fay@example.com"))
-        defer { sessions.remember(nil) }
+        defer { forget() }
 
         await #expect(throws: EncounterProblem.self) { try await transport().fetch() }
         #expect(sessions.current() == nil)
@@ -119,7 +134,7 @@ struct APITransportTests {
 
     @Test func aRefusedUploadSaysWhichFoodsAndRecipesWereTheProblem() async throws {
         try signIn()
-        defer { sessions.clear() }
+        defer { forget() }
         RecordingProtocol.answer = (422, #"{"error":"not in a recipe this record holds: carrot in juice","unknown":[],"misplaced":[{"food":"carrot","recipe":"juice"}]}"#)
         let item = UploadItem(food: "carrot", encounteredAt: .now, recipe: "juice")
 

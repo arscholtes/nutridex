@@ -39,8 +39,14 @@ struct APITransport: EncounterTransport {
 
     /// A call about the person signed in here, with their session as the key.
     private func send(_ method: String, _ path: String, _ body: Data?) async throws -> Data {
-        guard let session = sessions.current() else { throw EncounterProblem.signedOut }
+        guard let session = signedIn else { throw EncounterProblem.signedOut }
         return try await call(method, path, body, bearer: session.token)
+    }
+
+    /// The session, once it belongs to the person whose foods are here. Until then nothing of theirs can be sent with it.
+    private var signedIn: Session? {
+        guard let session = sessions.current(), session.account == sessions.account?.id else { return nil }
+        return session
     }
 
     private func call(_ method: String, _ path: String, _ body: Data?, bearer: String?) async throws -> Data {
@@ -62,6 +68,7 @@ struct APITransport: EncounterTransport {
             sessions.clear()
             throw EncounterProblem("You were signed out. Sign in again.")
         }
+        if status == 422, let refused = try? JSONDecoder().decode(RefusedUpload.self, from: data) { throw refused }
         guard (200..<300).contains(status) else {
             throw EncounterProblem((try? JSONDecoder().decode(ServerError.self, from: data))?.error ?? "NutriDex refused that.")
         }
@@ -75,6 +82,7 @@ struct APITransport: EncounterTransport {
     private struct SessionReply: Decodable {
         let token: String
         let email: String
+        let account: String
         let expiresAt: String
     }
 
@@ -108,7 +116,13 @@ struct APITransport: EncounterTransport {
 }
 
 extension APITransport: AccountTransport {
-    var signedInEmail: String? { sessions.current()?.email }
+    var signedInEmail: String? { signedIn?.email }
+
+    var account: Account? { sessions.account }
+
+    func remember(_ account: Account?) throws {
+        try sessions.remember(account)
+    }
 
     /// Where Google's sheet starts: the server, which knows where the sign-in service is. The app keeps the secret.
     func googleStart(challenge: String) throws -> URL {
@@ -123,18 +137,20 @@ extension APITransport: AccountTransport {
     }
 
     /// Trades a proof for a session, and keeps it on this device.
-    func signIn(_ proof: SignInProof) async throws {
+    func signIn(_ proof: SignInProof) async throws -> Account {
         let reply = try JSONDecoder().decode(SessionReply.self, from: await call("POST", "api/v1/session", JSONEncoder().encode(proof.body), bearer: nil))
         guard let expiresAt = UploadItem.dateFormat.date(from: reply.expiresAt) else {
             throw EncounterProblem("NutriDex sent back a sign-in this app could not read.")
         }
-        try sessions.save(Session(token: reply.token, email: reply.email, expiresAt: expiresAt))
+        try sessions.save(Session(token: reply.token, email: reply.email, account: reply.account, expiresAt: expiresAt))
+        return Account(id: reply.account, email: reply.email)
     }
 
     /// Signs this device out. The session is forgotten here even when the server cannot be reached; there it lapses on its own.
     func signOut() async {
         defer { sessions.clear() }
-        _ = try? await send("DELETE", "api/v1/session", nil)
+        guard let session = sessions.current() else { return }
+        _ = try? await call("DELETE", "api/v1/session", nil, bearer: session.token)
     }
 
     /// Deletes the account and everything on it, then signs this device out.

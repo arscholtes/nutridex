@@ -59,7 +59,7 @@ extension APITransportTests {
     }
 
     @Test func anEmailedCodeIsAskedForThenTradedForASessionThatIsKept() async throws {
-        defer { sessions.clear() }
+        defer { forget() }
         RecordingProtocol.answer = (204, "")
         try await transport().requestCode(email: "fay@example.com")
         RecordingProtocol.answer = (200, sessionReply)
@@ -74,7 +74,7 @@ extension APITransportTests {
     }
 
     @Test func appleAndGooglesSheetEachSendTheirOwnProof() async throws {
-        defer { sessions.clear() }
+        defer { forget() }
         RecordingProtocol.answer = (200, sessionReply)
         _ = try await transport().signIn(.apple(idToken: "signed.by.apple", nonce: "raw-nonce"))
         _ = try await transport().signIn(.sheet(code: "sheet-code", verifier: "kept-secret"))
@@ -84,7 +84,7 @@ extension APITransportTests {
     }
 
     @Test func aRefusedSignInSaysWhyAndLeavesTheSessionHereAlone() async throws {
-        defer { sessions.clear() }
+        defer { forget() }
         try signIn()
         RecordingProtocol.answer = (401, #"{"error":"That code is not right. Check it and try again."}"#)
         await #expect(throws: EncounterProblem("That code is not right. Check it and try again.")) {

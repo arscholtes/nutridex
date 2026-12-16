@@ -4,6 +4,8 @@ import SwiftUI
 struct AccountScreen: View {
     @Environment(DexGame.self) private var game
     @State private var confirmingDelete = false
+    /// How many foods signing out would lose, while that is being asked.
+    @State private var wouldLose = 0
     @State private var problem: String?
 
     var body: some View {
@@ -14,7 +16,7 @@ struct AccountScreen: View {
                     Text("Signed in as").font(.dex(.subheadline, weight: .bold)).foregroundStyle(Theme.inkSoft)
                     Text(email).font(.dex(.title3, weight: .bold)).foregroundStyle(Theme.ink)
                     Note(text: "What you unlock and the skin you wear are kept on this account. To download everything, use Settings on the NutriDex website.")
-                    Button("Sign out") { Task { await game.signOut() } }
+                    Button("Sign out") { Task { wouldLose = await game.signOut() } }
                         .buttonStyle(DexPrimaryButton())
                     Button("Delete account", role: .destructive) { confirmingDelete = true }
                         .font(.dex(.subheadline, weight: .bold))
@@ -26,6 +28,12 @@ struct AccountScreen: View {
                 .frame(maxWidth: 520, alignment: .leading)
                 .padding(16)
                 .frame(maxWidth: .infinity)
+            }
+            .alert("\(wouldLose) \(wouldLose == 1 ? "food has" : "foods have") not been uploaded", isPresented: .init(get: { wouldLose > 0 }, set: { if !$0 { wouldLose = 0 } })) {
+                Button("Sign out and lose them", role: .destructive) { Task { _ = await game.signOut(losingWhatWaits: true) } }
+                Button("Stay signed in", role: .cancel) {}
+            } message: {
+                Text("NutriDex could not be reached, so they are only on this device. Signing out removes them for good.")
             }
             .confirmationDialog("Delete your account?", isPresented: $confirmingDelete, titleVisibility: .visible) {
                 Button("Delete account and everything on it", role: .destructive) {
