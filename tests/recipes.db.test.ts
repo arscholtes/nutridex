@@ -119,10 +119,14 @@ describe("whose a recipe is", () => {
     });
   });
 
-  test("a page holding a food its reader has not found does not load, even for whoever built it", async () => {
+  test("a recipe the list shows as holding foods never had opens, with every one of them in it", async () => {
     await inRolledBackTransaction(async (tx) => {
-      const slug = await saveRecipe(DRAFT, ALL, ANA, tx);
-      expect(await recipePage(slug, { owner: ANA, foods: new Set(["carrot", "kale"]) }, tx)).toBeNull();
+      const had = new Set(["carrot"]);
+      const listed = (await listRecipes(had, null, tx)).find((r) => r.slug === "juice")!;
+      expect(listed.notHad).toBeGreaterThan(0);
+      const page = await recipePage("juice", { owner: null, foods: had }, tx);
+      expect(page).not.toBeNull();
+      expect(page!.grid.rows).toHaveLength(listed.ingredients);
     });
   });
 
