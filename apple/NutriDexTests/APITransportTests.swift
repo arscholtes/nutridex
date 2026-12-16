@@ -13,6 +13,8 @@ final class RecordingProtocol: URLProtocol {
 
     nonisolated(unsafe) static var seen: [Seen] = []
     nonisolated(unsafe) static var answer: (status: Int, body: String) = (200, "{}")
+    /// What happens on the device between the next request going out and its answer arriving.
+    nonisolated(unsafe) static var meanwhile: (() -> Void)?
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -21,6 +23,8 @@ final class RecordingProtocol: URLProtocol {
         // URLSession hands a protocol the body as a stream, not as httpBody.
         let body = request.httpBody ?? request.httpBodyStream.map(Self.read)
         Self.seen.append(Seen(method: request.httpMethod ?? "", path: request.url?.path ?? "", bearer: request.value(forHTTPHeaderField: "Authorization"), body: body))
+        Self.meanwhile?()
+        Self.meanwhile = nil
         let response = HTTPURLResponse(url: request.url!, statusCode: Self.answer.status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(Self.answer.body.utf8))
@@ -52,6 +56,7 @@ struct APITransportTests {
 
     init() {
         RecordingProtocol.seen = []
+        RecordingProtocol.meanwhile = nil
     }
 
     func transport() -> APITransport {
@@ -130,6 +135,23 @@ struct APITransportTests {
         await #expect(throws: EncounterProblem.self) { try await transport().fetch() }
         #expect(sessions.current() == nil)
         #expect(sessions.account?.id == "fay")
+    }
+
+    @Test func aLateRefusalEndsOnlyTheSessionItWasFor() async throws {
+        try signIn()
+        defer { forget() }
+        RecordingProtocol.answer = (401, #"{"error":"Sign in again."}"#)
+        let store = sessions
+        RecordingProtocol.meanwhile = {
+            try? store.save(Session(token: "t2", email: "bob@example.com", account: "bob", expiresAt: .now.addingTimeInterval(86_400)))
+            try? store.remember(Account(id: "bob", email: "bob@example.com"))
+        }
+
+        await #expect(throws: EncounterProblem.self) { try await transport().fetch() }
+
+        #expect(RecordingProtocol.seen.first?.bearer == "Bearer t1")
+        #expect(sessions.current()?.token == "t2")
+        #expect(transport().signedInEmail == "bob@example.com")
     }
 
     @Test func aRefusedUploadSaysWhichFoodsAndRecipesWereTheProblem() async throws {

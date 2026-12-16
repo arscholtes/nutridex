@@ -257,7 +257,7 @@ private final class StubTransport: DexTransport {
     var signedInEmail: String? { session?.id == account?.id ? session?.email : nil }
 
     /// A call held open until `release`, to test what happens meanwhile.
-    enum Call { case fetch, upload, signOut }
+    enum Call { case fetch, upload, signOut, delete }
     private var holding: Call?
     private var arrived: CheckedContinuation<Void, Never>?
     private var held: CheckedContinuation<Void, Never>?
@@ -298,7 +298,9 @@ private final class StubTransport: DexTransport {
         await pause(at: .signOut)
     }
     func deleteAccount() async throws {
-        session = nil
+        let deleting = session
+        await pause(at: .delete)
+        if session == deleting { session = nil }
         if let failure { throw failure }
     }
 
@@ -318,7 +320,11 @@ private final class StubTransport: DexTransport {
     var failure: EncounterProblem?
 
     func upload(_ items: [UploadItem]) async throws -> UploadResponse {
-        if let failure { throw failure }
+        guard signedInEmail != nil else { throw EncounterProblem.signedOut }
+        if let failure {
+            await pause(at: .upload)
+            throw failure
+        }
         let unknown = items.map(\.food).filter(missingFoods.contains)
         if !unknown.isEmpty { throw RefusedUpload(message: "not foods in the Dex", unknown: unknown, misplaced: []) }
         let misplaced = items.filter { $0.recipe.map(missingRecipes.contains) ?? false }.map { RefusedUpload.Misplaced(food: $0.food, recipe: $0.recipe!) }
@@ -342,13 +348,18 @@ private final class StubTransport: DexTransport {
     }
 
     func saveSkin(_ id: String) async throws {
+        guard signedInEmail != nil else { throw EncounterProblem.signedOut }
         if let skinFailure { throw skinFailure }
         savedSkins.append(id)
         serverSkin = id
     }
 
     func fetch() async throws -> [ServerEncounter] {
-        if let failure { throw failure }
+        guard signedInEmail != nil else { throw EncounterProblem.signedOut }
+        if let failure {
+            await pause(at: .fetch)
+            throw failure
+        }
         let answer = serverFoods.map(Self.row)
         await pause(at: .fetch)
         return answer
@@ -966,6 +977,22 @@ struct AccountTests {
         #expect(game.unlocking == nil)
     }
 
+    @Test func aFailureThatArrivesAfterSigningOutIsNotTheNextPersonsProblem() async throws {
+        let (game, transport) = try await faysGame()
+        game.store.encounter(food: "carrot")
+        transport.failure = EncounterProblem("You were signed out. Sign in again.")
+        transport.hold(.upload)
+        let uploading = Task { await game.upload() }
+        await transport.started()
+        #expect(await game.signOut(losingWhatWaits: true) == 0)
+        bobArrives(transport)
+        try await game.signIn(code)
+        transport.release()
+        await uploading.value
+        #expect(game.uploadError == nil)
+        #expect(game.signedInEmail == "bob@example.com")
+    }
+
     @Test func anAnswerThatArrivesAfterDeletingTheAccountPutsNothingBack() async throws {
         let (game, transport) = try await faysGame()
         transport.hold(.fetch)
@@ -975,6 +1002,22 @@ struct AccountTests {
         transport.release()
         await syncing.value
         #expect(game.store.records.isEmpty)
+    }
+
+    @Test func aDeleteAnsweredAfterSomeoneElseSignedInLeavesThemAlone() async throws {
+        let (game, transport) = try await faysGame()
+        transport.hold(.delete)
+        let deleting = Task { try await game.deleteAccount() }
+        await transport.started()
+        #expect(await game.signOut() == 0)
+        bobArrives(transport)
+        try await game.signIn(code)
+        game.store.encounter(food: "egg")
+        transport.release()
+        try await deleting.value
+        #expect(game.signedInEmail == "bob@example.com")
+        #expect(transport.account == bob)
+        #expect(game.store.isRevealed(.ingredient, "egg"))
     }
 
     @Test func aFoodMarkedWhileSigningOutIsKept() async throws {
