@@ -54,6 +54,11 @@ struct SessionStore {
         SecItemDelete(item("session") as CFDictionary)
     }
 
+    /// Ends one session, leaving any that has replaced it since.
+    func end(_ token: String) {
+        if read(Session.self, "session")?.token == token { clear() }
+    }
+
     private func read<Kept: Decodable>(_ type: Kept.Type, _ name: String) -> Kept? {
         var query = item(name)
         query[kSecReturnData as String] = true

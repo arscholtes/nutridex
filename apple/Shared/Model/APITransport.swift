@@ -64,8 +64,8 @@ struct APITransport: EncounterTransport {
             throw EncounterProblem("NutriDex did not answer: \(error.localizedDescription)")
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 401, bearer != nil {
-            sessions.clear()
+        if status == 401, let bearer {
+            sessions.end(bearer)
             throw EncounterProblem("You were signed out. Sign in again.")
         }
         if status == 422, let refused = try? JSONDecoder().decode(RefusedUpload.self, from: data) { throw refused }
@@ -156,7 +156,8 @@ extension APITransport: AccountTransport {
 
     /// Deletes the account and everything on it, then signs this device out.
     func deleteAccount() async throws {
-        _ = try await send("DELETE", "api/v1/me", nil)
-        sessions.clear()
+        guard let session = signedIn else { throw EncounterProblem.signedOut }
+        _ = try await call("DELETE", "api/v1/me", nil, bearer: session.token)
+        sessions.end(session.token)
     }
 }

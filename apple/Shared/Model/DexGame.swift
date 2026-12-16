@@ -266,7 +266,9 @@ final class DexGame {
     /// Deletes the account and everything on it, then signs this device out.
     func deleteAccount() async throws {
         do {
-            try await transport.deleteAccount()
+            try await ask { try await transport.deleteAccount() }
+        } catch is AnsweredTooLate {
+            return
         } catch {
             signedInEmail = transport.signedInEmail
             throw error
