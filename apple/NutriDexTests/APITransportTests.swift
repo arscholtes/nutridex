@@ -109,8 +109,23 @@ struct APITransportTests {
         try signIn()
         RecordingProtocol.answer = (401, #"{"error":"Sign in again."}"#)
 
+        sessions.remember(Account(id: "fay", email: "fay@example.com"))
+        defer { sessions.remember(nil) }
+
         await #expect(throws: EncounterProblem.self) { try await transport().fetch() }
         #expect(sessions.current() == nil)
+        #expect(sessions.account?.id == "fay")
+    }
+
+    @Test func aRefusedUploadSaysWhichFoodsAndRecipesWereTheProblem() async throws {
+        try signIn()
+        defer { sessions.clear() }
+        RecordingProtocol.answer = (422, #"{"error":"not in a recipe this record holds: carrot in juice","unknown":[],"misplaced":[{"food":"carrot","recipe":"juice"}]}"#)
+        let item = UploadItem(food: "carrot", encounteredAt: .now, recipe: "juice")
+
+        await #expect(throws: RefusedUpload(message: "not in a recipe this record holds: carrot in juice", unknown: [], misplaced: [.init(food: "carrot", recipe: "juice")])) {
+            try await transport().upload([item])
+        }
     }
 
     @Test func signedOutNeverCallsTheServer() async throws {

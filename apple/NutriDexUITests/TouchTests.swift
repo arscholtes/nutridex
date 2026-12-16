@@ -306,6 +306,18 @@ final class TouchTests: XCTestCase {
         picture("account-signed-in")
     }
 
+    /// A test copy reaches no server, so its foods cannot be sent before signing out.
+    func testSigningOutWithFoodsStillWaitingAsksFirst() throws {
+        let app = try launch(signedInAs: "fay@example.com")
+        app.buttons["Account"].firstMatch.tap()
+        let signOut = app.buttons["Sign out"]
+        expectInReach(signOut)
+        signOut.tap()
+        expectInReach(app.buttons["Sign out and lose them"])
+        XCTAssertTrue(app.staticTexts["3 foods have not been uploaded"].exists)
+        picture("sign-out-asks")
+    }
+
     /// The code the local sign-in stack mailed to an address, read from its mailbox (Mailpit, on :54324).
     private func mailedCode(to email: String) throws -> String {
         for _ in 0..<20 {
@@ -318,7 +330,8 @@ final class TouchTests: XCTestCase {
             }
             Thread.sleep(forTimeInterval: 0.5)
         }
-        throw XCTSkip("no code reached the mailbox for \(email)")
+        XCTFail("no code reached the mailbox for \(email)")
+        throw CocoaError(.fileNoSuchFile)
     }
 
     /// Against a local server on :3200 and the local sign-in stack, when asked:

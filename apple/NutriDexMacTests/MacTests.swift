@@ -122,6 +122,16 @@ struct RecipeTests {
         #expect(store.date(of: "carrot") == earlier)
     }
 
+    @Test func cookedCatchesThatCannotBeReadAreKeptAside() {
+        let defaults = UserDefaults(suiteName: "cooked-\(UUID().uuidString)")!
+        let unreadable = Data("not a list".utf8)
+        defaults.set(unreadable, forKey: "cookedCatches")
+        let store = EncounterStore(defaults: defaults)
+        #expect(store.cooked.isEmpty)
+        store.encounter(food: "carrot")
+        #expect(defaults.data(forKey: "cookedCatches.unreadable") == unreadable)
+    }
+
     @Test func cookedCatchesSurviveARelaunchAndGoOnceUploaded() {
         let (store, defaults) = freshStore()
         store.cook(juice)
@@ -243,11 +253,35 @@ struct CompareTests {
 /// Stands in for the server, recording what it is sent.
 private final class StubTransport: DexTransport {
     var signedInEmail: String? = "fay@example.com"
+    /// Whose foods the device says it holds, which outlives a session that ran out.
+    private(set) var account: Account? = Account(id: "fay", email: "fay@example.com")
+    /// Who the server says the next proof belongs to.
+    var proves = Account(id: "fay", email: "fay@example.com")
     func googleStart(challenge: String) throws -> URL { URL(string: "https://dex.test/start")! }
     func requestCode(email: String) async throws {}
-    func signIn(_ proof: SignInProof) async throws { signedInEmail = "fay@example.com" }
+    func signIn(_ proof: SignInProof) async throws -> Account {
+        signedInEmail = proves.email
+        return proves
+    }
+    func remember(_ new: Account?) { account = new }
     func signOut() async { signedInEmail = nil }
-    func deleteAccount() async throws { signedInEmail = nil }
+    func deleteAccount() async throws {
+        if let failure {
+            signedInEmail = nil
+            throw failure
+        }
+        signedInEmail = nil
+    }
+
+    /// The server's side of a session that ran out: every call is refused, and the device reads as signed out.
+    func sessionRunsOut() {
+        signedInEmail = nil
+        failure = EncounterProblem("You were signed out. Sign in again.")
+    }
+
+    /// Foods and recipes this server does not have, each of which refuses the whole upload naming it.
+    var missingFoods: Set<String> = []
+    var missingRecipes: Set<String> = []
 
     var uploads: [[String]] = []
     var recipes: [[String?]] = []
@@ -256,6 +290,10 @@ private final class StubTransport: DexTransport {
 
     func upload(_ items: [UploadItem]) async throws -> UploadResponse {
         if let failure { throw failure }
+        let unknown = items.map(\.food).filter(missingFoods.contains)
+        if !unknown.isEmpty { throw RefusedUpload(message: "not foods in the Dex", unknown: unknown, misplaced: []) }
+        let misplaced = items.filter { $0.recipe.map(missingRecipes.contains) ?? false }.map { RefusedUpload.Misplaced(food: $0.food, recipe: $0.recipe!) }
+        if !misplaced.isEmpty { throw RefusedUpload(message: "not in a recipe this record holds", unknown: [], misplaced: misplaced) }
         uploads.append(items.map(\.food))
         recipes.append(items.map(\.recipe))
         let added = items.map(\.food).filter { !serverFoods.contains($0) }
@@ -728,6 +766,7 @@ struct AccountTests {
         let defaults = UserDefaults(suiteName: "nutridex-tests-\(UUID().uuidString)")!
         let transport = StubTransport()
         transport.signedInEmail = nil
+        transport.remember(nil)
         return (DexGame(store: EncounterStore(defaults: defaults), transport: transport, skins: SkinStore(defaults: defaults)), transport)
     }
 
@@ -768,17 +807,194 @@ struct AccountTests {
         #expect(transport.savedSkins == ["yellow-version"])
     }
 
-    @Test func signingOutForgetsTheAccountsFoodsAndKeepsWhatWaits() async throws {
+    private let bob = Account(id: "bob", email: "bob@example.com")
+
+    /// Signed in as Fay with kale on the account, and nothing waiting.
+    private func faysGame() async throws -> (DexGame, StubTransport) {
         let (game, transport) = signedOutGame()
         transport.serverFoods = ["kale"]
         try await game.signIn(code)
+        return (game, transport)
+    }
+
+    /// Bob's empty account is the next to answer.
+    private func bobArrives(_ transport: StubTransport) {
+        transport.proves = bob
+        transport.failure = nil
+        transport.skinFailure = nil
+        transport.serverFoods = []
+        transport.serverSkin = nil
+        transport.uploads = []
+    }
+
+    @Test func signingOutSendsWhatWaitsThenForgetsEverything() async throws {
+        let (game, transport) = try await faysGame()
         game.store.encounter(food: "carrot")
 
-        await game.signOut()
+        #expect(await game.signOut() == 0)
+
+        #expect(transport.uploads == [["carrot"]])
+        #expect(!game.isSignedIn)
+        #expect(game.store.records.isEmpty)
+        #expect(game.store.pending.isEmpty)
+        #expect(transport.account == nil)
+    }
+
+    @Test func theNextPersonGetsNeitherTheFoodsNorTheSkin() async throws {
+        let (game, transport) = try await faysGame()
+        transport.failure = EncounterProblem("offline")
+        transport.skinFailure = EncounterProblem("offline")
+        game.store.encounter(food: "carrot")
+        await game.choose(skin: .yellowVersion)
+        #expect(game.skins.unsent)
+        #expect(await game.signOut(losingWhatWaits: true) == 0)
+
+        bobArrives(transport)
+        try await game.signIn(code)
+
+        #expect(transport.uploads.isEmpty)
+        #expect(transport.savedSkins.isEmpty)
+        #expect(game.skins.skin != .yellowVersion)
+        #expect(game.store.records.isEmpty)
+        #expect(transport.account == bob)
+    }
+
+    @Test func signingOutOfflineSaysHowManyFoodsWouldBeLostAndChangesNothing() async throws {
+        let (game, transport) = try await faysGame()
+        transport.failure = EncounterProblem("offline")
+        game.store.encounter(food: "carrot")
+        game.store.encounter(food: "egg")
+
+        #expect(await game.signOut() == 2)
+
+        #expect(game.isSignedIn)
+        #expect(game.store.pending.map(\.food) == ["carrot", "egg"])
+        #expect(game.store.isRevealed(.ingredient, "kale"))
+    }
+
+    @Test func aSessionThatRunsOutKeepsYourDexAndSigningBackInCarriesOn() async throws {
+        let (game, transport) = try await faysGame()
+        transport.sessionRunsOut()
+        await game.sync()
 
         #expect(!game.isSignedIn)
+        #expect(game.lapsed?.email == "fay@example.com")
+        #expect(game.store.isRevealed(.ingredient, "kale"))
+
+        game.store.encounter(food: "carrot")
+        transport.failure = nil
+        try await game.signIn(code)
+
+        #expect(game.lapsed == nil)
+        #expect(game.leftBehind == nil)
+        #expect(transport.uploads == [["carrot"]])
+    }
+
+    @Test func someoneElseSigningInAfterYoursRanOutSeesNothingOfYours() async throws {
+        let (game, transport) = try await faysGame()
+        transport.sessionRunsOut()
+        await game.sync()
+
+        bobArrives(transport)
+        try await game.signIn(code)
+
+        #expect(game.leftBehind == nil)
         #expect(!game.store.isRevealed(.ingredient, "kale"))
+        #expect(transport.uploads.isEmpty)
+        #expect(transport.account == bob)
+    }
+
+    @Test func someoneElseIsAskedBeforeYourWaitingFoodsAreLost() async throws {
+        let (game, transport) = try await faysGame()
+        transport.sessionRunsOut()
+        game.store.encounter(food: "carrot")
+        await game.sync()
+
+        bobArrives(transport)
+        try await game.signIn(code)
+
+        #expect(game.leftBehind == DexGame.LeftBehind(email: "fay@example.com", foods: 1))
+        #expect(transport.uploads.isEmpty)
+        #expect(transport.account?.id == "fay")
+
+        await game.backOut()
+        #expect(!game.isSignedIn)
         #expect(game.store.pending.map(\.food) == ["carrot"])
+        #expect(transport.account?.id == "fay")
+
+        try await game.signIn(code)
+        await game.takeOver()
+        #expect(game.signedInEmail == "bob@example.com")
+        #expect(game.leftBehind == nil)
+        #expect(game.store.records.isEmpty)
+        #expect(transport.uploads.isEmpty)
+        #expect(transport.account == bob)
+    }
+
+    @Test func aNewAccountOnTheSameEmailIsNotTheOneThatWasDeleted() async throws {
+        let (game, transport) = try await faysGame()
+        transport.sessionRunsOut()
+        await game.sync()
+
+        bobArrives(transport)
+        transport.proves = Account(id: "fay-again", email: "fay@example.com")
+        try await game.signIn(code)
+
+        #expect(game.store.records.isEmpty)
+        #expect(transport.account?.id == "fay-again")
+    }
+
+    @Test func theFirstSignInSendsEveryFoodEvenThoseUploadedBeforeAccounts() async throws {
+        let (game, transport) = signedOutGame()
+        game.store.merge(["beet", "kale"].map { ServerEncounter(food: $0, encounteredAt: "2026-11-02T12:00:00.000Z", uploadedAt: "2026-11-02T12:05:00.000Z") })
+        for food in ["beet", "kale"] { game.store.celebrate(food: food) }
+        game.store.encounter(food: "carrot")
+
+        try await game.signIn(code)
+
+        #expect(transport.uploads == [["beet", "carrot", "kale"]])
+        #expect(game.store.pending.isEmpty)
+        #expect(game.unlockProgress.total == 1)
+    }
+
+    @Test func aDeleteRefusedBecauseTheSessionRanOutReadsAsSignedOut() async throws {
+        let (game, transport) = try await faysGame()
+        transport.failure = EncounterProblem("You were signed out. Sign in again.")
+        await #expect(throws: EncounterProblem.self) { try await game.deleteAccount() }
+        #expect(!game.isSignedIn)
+        #expect(game.store.isRevealed(.ingredient, "kale"))
+    }
+
+    @Test func aRecipeTheServerDoesNotHaveDoesNotHoldUpTheFoodsInIt() async throws {
+        let (game, transport) = try await faysGame()
+        let juice = try #require(Dex.bundled.recipes.first { $0.slug == "juice" })
+        transport.missingRecipes = ["juice"]
+        game.store.cook(juice)
+        game.store.encounter(food: "egg")
+
+        await game.upload()
+
+        #expect(game.uploadError == nil)
+        #expect(game.store.pending.isEmpty)
+        #expect(transport.recipes.last?.allSatisfy { $0 == nil } == true)
+        #expect(Set(transport.serverFoods).isSuperset(of: juice.cooked.map(\.food) + ["egg"]))
+
+        game.store.encounter(food: "turmeric")
+        await game.upload()
+        #expect(transport.uploads.last == ["turmeric"])
+    }
+
+    @Test func aFoodTheServerDoesNotHaveWaitsWithoutHoldingUpTheRest() async throws {
+        let (game, transport) = try await faysGame()
+        transport.missingFoods = ["egg"]
+        game.store.encounter(food: "carrot")
+        game.store.encounter(food: "egg")
+
+        await game.upload()
+
+        #expect(transport.uploads == [["carrot"]])
+        #expect(game.store.pending.map(\.food) == ["egg"])
+        #expect(game.uploadError != nil)
     }
 
     @Test func deletingTheAccountSignsOutAndForgetsItsFoods() async throws {

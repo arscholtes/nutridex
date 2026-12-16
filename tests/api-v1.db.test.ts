@@ -62,8 +62,9 @@ describe("signing in", () => {
     expect((await requestCodeRoute(call("POST", null, { email: "fay@example.com" }))).status).toBe(204);
     const res = await signIn(call("POST", null, { email: "fay@example.com", code: "123456" }));
     expect(res.status).toBe(200);
-    const { token, email, expiresAt } = await res.json();
+    const { token, email, account, expiresAt } = await res.json();
     expect(email).toBe("fay@example.com");
+    expect(account).toBe(FAY);
     expect(Date.parse(expiresAt)).toBeGreaterThan(Date.now() + 89 * 24 * 60 * 60 * 1000);
     expect(await sessionFor(token)).toEqual({ owner: FAY, email: "fay@example.com" });
     expect(asked.map((a) => a.url)).toEqual(["https://auth.test/auth/v1/otp", "https://auth.test/auth/v1/verify"]);

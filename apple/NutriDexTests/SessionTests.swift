@@ -40,5 +40,17 @@ struct SessionStoreTests {
 
     @Test func nothingSavedReadsAsSignedOut() {
         #expect(store.current(now: now) == nil)
+        #expect(store.account == nil)
+    }
+
+    @Test func whoseFoodsThisDeviceHoldsOutlivesTheSessionUntilForgotten() throws {
+        defer { store.clear(); store.remember(nil) }
+        let fay = Account(id: "fay", email: "fay@example.com")
+        try store.save(session(token: "t1", expiresIn: 86_400))
+        store.remember(fay)
+        store.clear()
+        #expect(store.account == fay)
+        store.remember(nil)
+        #expect(store.account == nil)
     }
 }

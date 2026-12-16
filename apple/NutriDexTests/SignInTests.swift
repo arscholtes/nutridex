@@ -52,7 +52,7 @@ extension APITransportTests {
         return try #require(try JSONSerialization.jsonObject(with: body) as? [String: String])
     }
 
-    private var sessionReply: String { #"{"token":"t9","email":"fay@example.com","expiresAt":"2026-12-31T00:00:00.000Z"}"# }
+    private var sessionReply: String { #"{"token":"t9","email":"fay@example.com","account":"fay-id","expiresAt":"2099-12-31T00:00:00.000Z"}"# }
 
     @Test func googlesSheetStartsOnTheServerWithTheAppsChallenge() throws {
         #expect(try transport().googleStart(challenge: "C").absoluteString == "http://dex.test/api/v1/session/start?provider=google&challenge=C")
@@ -63,11 +63,12 @@ extension APITransportTests {
         RecordingProtocol.answer = (204, "")
         try await transport().requestCode(email: "fay@example.com")
         RecordingProtocol.answer = (200, sessionReply)
-        try await transport().signIn(.emailed(email: "fay@example.com", code: "123456"))
+        let who = try await transport().signIn(.emailed(email: "fay@example.com", code: "123456"))
 
         #expect(RecordingProtocol.seen.map { "\($0.method) \($0.path)" } == ["POST /api/v1/session/code", "POST /api/v1/session"])
         #expect(try sentJSON(0) == ["email": "fay@example.com"])
         #expect(try sentJSON(1) == ["email": "fay@example.com", "code": "123456"])
+        #expect(who == Account(id: "fay-id", email: "fay@example.com"))
         #expect(sessions.current()?.token == "t9")
         #expect(sessions.current()?.email == "fay@example.com")
     }
@@ -75,19 +76,21 @@ extension APITransportTests {
     @Test func appleAndGooglesSheetEachSendTheirOwnProof() async throws {
         defer { sessions.clear() }
         RecordingProtocol.answer = (200, sessionReply)
-        try await transport().signIn(.apple(idToken: "signed.by.apple", nonce: "raw-nonce"))
-        try await transport().signIn(.sheet(code: "sheet-code", verifier: "kept-secret"))
+        _ = try await transport().signIn(.apple(idToken: "signed.by.apple", nonce: "raw-nonce"))
+        _ = try await transport().signIn(.sheet(code: "sheet-code", verifier: "kept-secret"))
 
         #expect(try sentJSON(0) == ["provider": "apple", "idToken": "signed.by.apple", "nonce": "raw-nonce"])
         #expect(try sentJSON(1) == ["code": "sheet-code", "codeVerifier": "kept-secret"])
     }
 
-    @Test func aRefusedSignInSaysWhyAndKeepsNoSession() async throws {
+    @Test func aRefusedSignInSaysWhyAndLeavesTheSessionHereAlone() async throws {
+        defer { sessions.clear() }
+        try signIn()
         RecordingProtocol.answer = (401, #"{"error":"That code is not right. Check it and try again."}"#)
         await #expect(throws: EncounterProblem("That code is not right. Check it and try again.")) {
-            try await transport().signIn(.emailed(email: "fay@example.com", code: "000000"))
+            _ = try await transport().signIn(.emailed(email: "fay@example.com", code: "000000"))
         }
-        #expect(sessions.current() == nil)
+        #expect(sessions.current()?.token == "t1")
     }
 
     @Test func signingOutForgetsTheSessionEvenWhenTheServerCannotBeReached() async throws {
