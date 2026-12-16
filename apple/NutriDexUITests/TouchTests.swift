@@ -373,6 +373,19 @@ final class TouchTests: XCTestCase {
         let sent = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.staticTexts["1 new encounter to upload"])
         wait(for: [sent], timeout: 15)
         picture("live-uploaded")
+
+        // Everything reached the account, so signing out asks nothing and this device forgets it.
+        expectInReach(app.buttons["Next"])
+        app.buttons["Next"].tap()
+        expectInReach(app.buttons["Account"].firstMatch)
+        app.buttons["Account"].firstMatch.tap()
+        expectInReach(app.buttons["Sign out"])
+        app.buttons["Sign out"].tap()
+        expectInReach(app.buttons["Email me a code"])
+        app.navigationBars.buttons.firstMatch.tap()
+        expectInReach(app.textFields["What did you have?"])
+        XCTAssertFalse(app.staticTexts["Beet"].exists)
+        picture("live-signed-out")
     }
 
     func testTheMainControlsAreBigEnoughForAThumb() throws {

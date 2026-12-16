@@ -125,7 +125,10 @@ that file disagree. An app signs in at `POST /api/v1/session`, with an emailed c
 Apple or Google gave it, and sends the session token it gets back as a bearer token. Google in the apps goes
 through the system sign-in sheet: the app keeps a PKCE secret, opens `GET /api/v1/session/start` with its
 challenge, and trades the code that comes back to `nutridex://auth/callback` at `POST /api/v1/session` as
-`{ code, codeVerifier }`. The session lives in the device's Keychain (`apple/Shared/Model/SessionStore.swift`). Every route starts with
+`{ code, codeVerifier }`. The session lives in the device's Keychain (`apple/Shared/Model/SessionStore.swift`),
+beside the id of the account whose foods the device holds. A session counts only while the two match, so one person's
+foods never reach another's account. Writes for a signed-in person go through `whileSignedIn` (`lib/db/sessions.ts`),
+which a delete of the account waits for. Every route starts with
 `caller` (`lib/api/v1.ts`), which is the one place that turns a token into a person. The web does not use these
 routes: it keeps its cookie and its server actions. The two passcode routes (`/api/encounters`,
 `/api/preferences`) stay until the Apple apps sign in on the live site; the apps no longer call them.

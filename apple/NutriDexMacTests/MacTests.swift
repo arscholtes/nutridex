@@ -1035,7 +1035,8 @@ struct LiveAccountTests {
         try await transport.requestCode(email: email)
         // A new code mail replaces the phone's as the newest in the mailbox.
         try await Task.sleep(for: .seconds(1))
-        try await transport.signIn(.emailed(email: email, code: try await mailedCode(to: email)))
+        try transport.remember(try await transport.signIn(.emailed(email: email, code: try await mailedCode(to: email))))
+        defer { try? transport.remember(nil) }
 
         #expect(try await transport.fetch().map(\.food).contains("beet"))
 
