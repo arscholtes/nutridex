@@ -147,7 +147,7 @@ export async function chooseSkin(id: string) {
   if (!skin) throw new Error(`NutriDex has no skin called ${id}`);
   (await cookies()).set(SKIN_COOKIE, skin, privateCookie);
   const account = await signedIn();
-  if (account) await saveSkin(skin, account.owner);
+  if (account) await whileSignedIn(account.owner, (tx) => saveSkin(skin, account.owner, tx));
   revalidatePath("/", "layout");
 }
 
@@ -160,7 +160,8 @@ export async function saveRecipeAction(draft: RecipeDraft): Promise<{ slug: stri
   const { revealed, account } = await viewer();
   if (!account) return { problems: ["Sign in to save a recipe. Building and previewing work without an account."] };
   try {
-    const slug = await saveRecipe(draft, revealed.foods, account.owner);
+    const slug = await whileSignedIn(account.owner, (tx) => saveRecipe(draft, revealed.foods, account.owner, tx));
+    if (!slug) return { problems: [SIGNED_OUT] };
     revalidatePath("/recipes");
     return { slug };
   } catch (error) {
