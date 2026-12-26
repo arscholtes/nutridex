@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, describe, expect, test } from "vitest";
 import { RecipeView } from "../components/recipe-view.tsx";
 import { sql } from "../lib/db/client.ts";
-import { encounteredFoods, recordEncounters } from "../lib/db/encounters.ts";
+import { encounteredFoods, recordEncounters, revealedEntries } from "../lib/db/encounters.ts";
 import { recipePage, saveRecipe, type RecipeDraft, type RecipePage } from "../lib/db/recipes.ts";
 import { inRolledBackTransaction } from "./helpers/db.ts";
 import { localDatabaseUrl } from "./local-database.ts";
@@ -30,7 +30,7 @@ const DRAFT: RecipeDraft = {
 /** Build the recipe the way every platform saves one, then load its page. */
 async function built(tx: typeof sql): Promise<RecipePage> {
   await recordEncounters(["carrot", "kale", "olive-oil"].map((food) => ({ food, encounteredAt: "2026-11-09T12:00:00.000Z" })), null, tx);
-  const page = await recipePage(await saveRecipe(DRAFT, await uploadedFoods(tx), null, tx), { owner: null, foods: await uploadedFoods(tx) }, tx);
+  const page = await recipePage(await saveRecipe(DRAFT, await uploadedFoods(tx), null, tx), null, tx);
   expect(page).not.toBeNull();
   return page!;
 }
@@ -53,7 +53,7 @@ describe("a built recipe's grid and profile render from the same data", () => {
     await inRolledBackTransaction(async (tx) => {
       const before = await built(tx);
       await tx`update recipe_ingredient set grams = 244 where id = ${before.grid.rows.find((r) => r.ingredientSlug === "carrot")!.recipeIngredientId}`;
-      const after = (await recipePage(before.slug, { owner: null, foods: await uploadedFoods(tx) }, tx))!;
+      const after = (await recipePage(before.slug, null, tx))!;
       expect(after.grid.rows.find((r) => r.ingredientSlug === "carrot")!.grams).toBe(244);
       // Kale carries beta-carotene too, so only the carrot's share of it doubles.
       expect(betaCaroteneFrom(before, "kale")).toBeGreaterThan(0);
@@ -62,10 +62,25 @@ describe("a built recipe's grid and profile render from the same data", () => {
     });
   });
 
+  test("a food never had is marked, and nothing links to an entry that is still closed", async () => {
+    await inRolledBackTransaction(async (tx) => {
+      const page = await built(tx);
+      const html = renderToStaticMarkup(<RecipeView page={page} revealed={await revealedEntries(["carrot"], tx)} cookable />);
+      expect(html.match(/Not had yet/g)).toHaveLength(2);
+      expect(html).toContain('href="/ingredients/carrot"');
+      expect(html).not.toContain('href="/ingredients/kale"');
+      const open = await revealedEntries(["carrot"], tx);
+      for (const [, kind, slug] of html.matchAll(/href="\/(compounds|effects)\/([^"]+)"/g)) {
+        expect((kind === "compounds" ? open.compounds : open.effects).has(slug), `${kind}/${slug} is linked but closed`).toBe(true);
+      }
+      expect(html).toContain(`href="/recipes/${page.slug}/cook"`);
+    });
+  });
+
   test("the page draws the grid, each step spanning its rows, and the profile beneath it", async () => {
     await inRolledBackTransaction(async (tx) => {
       const page = await built(tx);
-      const html = renderToStaticMarkup(<RecipeView page={page} />);
+      const html = renderToStaticMarkup(<RecipeView page={page} revealed={await revealedEntries(["carrot", "kale", "olive-oil"], tx)} />);
       for (const name of ["Carrot", "Kale", "Olive oil", "Steam the vegetables", "Dress with oil"]) {
         expect(html).toContain(name);
       }

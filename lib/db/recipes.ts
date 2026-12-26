@@ -17,7 +17,7 @@ export type RecipeDraft = {
   steps: { title: string; prepMethod: string | null; uses: number[] }[];
 };
 
-export type RecipeSummary = { slug: string; name: string; servings: number; ingredients: number };
+export type RecipeSummary = { slug: string; name: string; servings: number; ingredients: number; /** How many of its foods this viewer has never had. */ notHad: number };
 
 export type RecipePage = {
   slug: string;
@@ -39,16 +39,16 @@ export type RecipePage = {
 };
 
 /**
- * A saved recipe as its page shows it: the grid and the profile, both from one loaded RecipeInput.
+ * A saved recipe as its page shows it: the grid and the profile, both from one loaded RecipeInput. It shows whatever
+ * is in it, as `listRecipes` does; marking the foods someone has never had is the screen's job.
  * @param slug [string] the recipe's slug
- * @param reader [{ owner: string | null; foods: Set<string> }] who is asking, and the foods they may see
- * @return [Promise<RecipePage | null>] null when no recipe has that slug, when it is someone else's, or when it holds a food the reader has not found
+ * @param reader [string | null] the signed-in person asking, or null for nobody
+ * @return [Promise<RecipePage | null>] null when no recipe has that slug, or when it is someone else's
  */
-export async function recipePage(slug: string, reader: { owner: string | null; foods: Set<string> }, q: Sql = sql): Promise<RecipePage | null> {
+export async function recipePage(slug: string, reader: string | null, q: Sql = sql): Promise<RecipePage | null> {
   const [row] = await q<{ id: string; name: string; servings: number; owner: string | null }[]>`select id, name, servings, owner_id as owner from recipe where slug = ${slug}`;
-  if (!row || (row.owner !== null && row.owner !== reader.owner)) return null;
+  if (!row || (row.owner !== null && row.owner !== reader)) return null;
   const recipe = await loadRecipe(slug, q);
-  if (recipe.ingredients.some((i) => !reader.foods.has(i.ingredientSlug))) return null;
   const titles = await q<{ position: number; title: string | null }[]>`select position, title from recipe_step where recipe_id = ${row.id}`;
   const stepTitles = Object.fromEntries(titles.map((t) => [t.position, t.title ?? `Step ${t.position}`]));
   return pageOf({ slug, name: row.name, servings: row.servings, owner: row.owner }, recipe, stepTitles, q);
@@ -179,19 +179,19 @@ export async function saveRecipe(draft: RecipeDraft, available: Set<string>, own
 }
 
 /**
- * Recipes made only of foods in `visible`: on the web, iPhone and iPad nothing locked may show.
- * Someone's own recipe is theirs alone; a recipe with no owner is everyone's.
- * @param visible [Set<string>] the food slugs this viewer may see
+ * Every recipe this viewer may open. A recipe shows whatever is in it; `notHad` says how many of its foods
+ * they have never had, so a screen can mark them. Someone's own recipe is theirs alone; one with no owner is everyone's.
+ * @param had [Set<string>] the food slugs this viewer has had
  * @param owner [string | null] who is signed in
  * @return [Promise<RecipeSummary[]>] by name
  */
-export async function listRecipes(visible: Set<string>, owner: string | null = null, q: Sql = sql): Promise<RecipeSummary[]> {
+export async function listRecipes(had: Set<string>, owner: string | null = null, q: Sql = sql): Promise<RecipeSummary[]> {
   return q<RecipeSummary[]>`
-    select r.slug, r.name, r.servings, count(ri.id)::int as ingredients
+    select r.slug, r.name, r.servings, count(ri.id)::int as ingredients,
+           count(distinct i.slug) filter (where not (i.slug = any(${[...had]})))::int as "notHad"
     from recipe r join recipe_ingredient ri on ri.recipe_id = r.id join ingredient i on i.id = ri.ingredient_id
     where r.owner_id is null or r.owner_id = ${owner}
     group by r.id
-    having bool_and(i.slug = any(${[...visible]}))
     order by r.name`;
 }
 

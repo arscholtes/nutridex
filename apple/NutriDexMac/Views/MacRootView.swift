@@ -7,6 +7,7 @@ enum MacSection: Hashable {
     case compare
     case sources
     case skins
+    case recipes
     case account
 }
 
@@ -117,6 +118,8 @@ struct MacBrowserView: View {
                     .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             case .sources:
                 SourcesList().background(Theme.screen)
+            case .recipes:
+                MacRecipes()
             case .skins:
                 SkinsList().background(DexBackdrop())
             case .account:
@@ -153,7 +156,7 @@ struct MacBrowserView: View {
             case let .type(kind, type):
                 browser.kind = kind
                 browser.type = type
-            case .compare, .sources, .skins, .account:
+            case .compare, .sources, .skins, .recipes, .account:
                 break
             }
         }
@@ -197,7 +200,7 @@ struct MacSidebar: View {
         switch section {
         case let .dex(kind): kind
         case let .type(kind, _): kind
-        case .compare, .sources, .skins, .account: nil
+        case .compare, .sources, .skins, .recipes, .account: nil
         }
     }
 
@@ -225,6 +228,9 @@ struct MacSidebar: View {
                         .tag(MacSection.type(kind, type))
                     }
                 }
+            }
+            Section("Kitchen") {
+                Label("Recipes", systemImage: "fork.knife").tag(MacSection.recipes)
             }
             Section("Research") {
                 Label("Compare foods", systemImage: "tablecells").tag(MacSection.compare)
