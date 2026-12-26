@@ -2,12 +2,12 @@
 
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
-import { recordEncounters } from "../lib/db/encounters.ts";
+import { knownFoods, recordEncounters } from "../lib/db/encounters.ts";
 import { redirect } from "next/navigation";
 import { requestCode, verifyCode } from "../lib/auth/sign-in.ts";
 import { savedSkin, saveSkin } from "../lib/db/preferences.ts";
-import { InvalidRecipe, saveRecipe, type RecipeDraft } from "../lib/db/recipes.ts";
-import { endSession, eraseOwner, removeSignIn, SESSION_DAYS, startSession } from "../lib/db/sessions.ts";
+import { deleteRecipe, InvalidRecipe, saveRecipe, type RecipeDraft } from "../lib/db/recipes.ts";
+import { endSession, eraseOwner, SESSION_DAYS, startSession } from "../lib/db/sessions.ts";
 import { ACCEPTANCE_COOKIE, appVersion } from "../lib/disclaimer/gate.ts";
 import { parsePending, parseUnlocking, PENDING_COOKIE, SESSION_COOKIE, SKIN_COOKIE, UNLOCKING_COOKIE, withPending } from "../lib/encounter-cookies.ts";
 import { parseSkin } from "../lib/skins.ts";
@@ -30,6 +30,8 @@ export async function acceptDisclaimer() {
 const YEAR_SECONDS = 365 * 24 * 60 * 60;
 const privateCookie = { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: YEAR_SECONDS } as const;
 
+const UNKNOWN_FOOD = "That is not a food in the Dex.";
+
 /**
  * Marks a food as had. Signed in, it goes straight onto your record; otherwise this browser keeps it.
  * @param food [string] the food's slug
@@ -40,12 +42,13 @@ export async function markEncountered(food: string): Promise<{ error: string | n
   const account = await signedIn();
   if (account) {
     const { added, unknown } = await recordEncounters([{ food, encounteredAt: new Date().toISOString() }], account.owner);
-    if (unknown.length > 0) return { error: "That is not a food in the Dex." };
+    if (unknown.length > 0) return { error: UNKNOWN_FOOD };
     if (added.length > 0) jar.set(UNLOCKING_COOKIE, JSON.stringify([...parseUnlocking(jar.get(UNLOCKING_COOKIE)?.value), ...added]), privateCookie);
     return { error: null };
   }
   const pending = parsePending(jar.get(PENDING_COOKIE)?.value);
   if (pending.some((p) => p.food === food)) return { error: null };
+  if (!(await knownFoods([food])).has(food)) return { error: UNKNOWN_FOOD };
   const value = withPending(pending, food, new Date().toISOString());
   if (value === null) return { error: "This browser is full: sign in to save what it holds, then carry on." };
   jar.set(PENDING_COOKIE, value, privateCookie);
@@ -71,8 +74,9 @@ export async function signIn(_previous: SignInState, form: FormData): Promise<Si
   const jar = await cookies();
   jar.set(SESSION_COOKIE, await startSession(proven.id, proven.email), { ...privateCookie, maxAge: SESSION_DAYS * 24 * 60 * 60 });
   const pending = parsePending(jar.get(PENDING_COOKIE)?.value);
-  const { added, unknown } = await recordEncounters(pending, proven.id);
-  if (unknown.length > 0) console.error(`sign-in: this browser held foods the Dex does not have, so none were saved: ${unknown.join(", ")}`);
+  // A food the Dex has since dropped unlocks nothing, so it is left behind and the rest are kept.
+  const { added, unknown } = await recordEncounters(pending, proven.id, undefined, "skip");
+  if (unknown.length > 0) console.error(`sign-in: this browser held foods the Dex does not have, which were not saved: ${unknown.join(", ")}`);
   jar.delete(PENDING_COOKIE);
   if (added.length > 0) jar.set(UNLOCKING_COOKIE, JSON.stringify(added), privateCookie);
   const here = parseSkin(jar.get(SKIN_COOKIE)?.value);
@@ -89,12 +93,11 @@ export async function signOut() {
   redirect("/");
 }
 
-/** Deletes the signed-in person's account and every row they own. */
+/** Deletes the signed-in person's account, every row they own and their sign-in. */
 export async function deleteAccount() {
   const account = await signedIn();
   if (!account) redirect("/sign-in");
   await eraseOwner(account.owner);
-  await removeSignIn(account.owner);
   (await cookies()).delete(SESSION_COOKIE);
   redirect("/");
 }
@@ -130,4 +133,16 @@ export async function saveRecipeAction(draft: RecipeDraft): Promise<{ slug: stri
     if (error instanceof InvalidRecipe) return { problems: error.problems };
     throw error;
   }
+}
+
+/**
+ * Deletes one of the signed-in person's own recipes and returns them to their list.
+ * @param slug [string] the recipe's slug
+ */
+export async function deleteRecipeAction(slug: string) {
+  const account = await signedIn();
+  if (!account) redirect("/sign-in");
+  if (!(await deleteRecipe(slug, account.owner))) throw new Error(`there is no recipe "${slug}" of yours to delete`);
+  revalidatePath("/recipes");
+  redirect("/recipes");
 }
