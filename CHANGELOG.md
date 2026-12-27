@@ -25,6 +25,11 @@ running version has no entry here.
 - NutriDex now keeps each time you have a food, not only the first. Nothing looks different yet; it is what
   research tiers will be worked out from. Downloading your data lists every one.
 
+### Fixed
+
+- Cooking along shows every ingredient in the recipe, and says what a step does to a food once, even when a later
+  step does it again.
+
 ## 0.11.0 - 2026-11-16
 
 ### Added
