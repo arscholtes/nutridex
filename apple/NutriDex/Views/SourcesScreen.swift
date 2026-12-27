@@ -9,6 +9,14 @@ struct SourcesScreen: View {
     }
 }
 
+/// Your account, or signing in.
+struct AccountRouteScreen: View {
+    var body: some View {
+        DexScreen { AccountScreen() }
+            .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 /// The recipes, one recipe, and cooking along with one. Each opens the next on the same stack.
 struct RecipeScreens: View {
     @Environment(DexNavigator.self) private var nav

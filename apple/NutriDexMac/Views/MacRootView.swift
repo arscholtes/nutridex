@@ -8,6 +8,7 @@ enum MacSection: Hashable {
     case sources
     case skins
     case recipes
+    case account
 }
 
 /// Shows the notice until this Mac has accepted the running version, then the home database.
@@ -28,11 +29,11 @@ struct MacRootView: View {
         return .standard
     }
 
-    private static var transport: EncounterTransport {
+    private static var transport: DexTransport {
         #if DEBUG
-        if UserDefaults.standard.string(forKey: "debugEncountered") != nil { return TestCopyTransport() }
+        if UserDefaults.standard.string(forKey: "debugEncountered") != nil { return TestCopyTransport(signedInEmail: UserDefaults.standard.string(forKey: "debugSignedIn")) }
         #endif
-        return HTTPEncounterTransport.configured
+        return APITransport.configured
     }
 
     /// A throwaway record stays exactly what the launch argument asked for, with nothing merged in from home.
@@ -121,6 +122,8 @@ struct MacBrowserView: View {
                 MacRecipes()
             case .skins:
                 SkinsList().background(DexBackdrop())
+            case .account:
+                AccountScreen().background(Theme.screen)
             case .dex, .type:
                 HSplitView {
                     VStack(spacing: 0) {
@@ -153,7 +156,7 @@ struct MacBrowserView: View {
             case let .type(kind, type):
                 browser.kind = kind
                 browser.type = type
-            case .compare, .sources, .skins, .recipes:
+            case .compare, .sources, .skins, .recipes, .account:
                 break
             }
         }
@@ -197,7 +200,7 @@ struct MacSidebar: View {
         switch section {
         case let .dex(kind): kind
         case let .type(kind, _): kind
-        case .compare, .sources, .skins, .recipes: nil
+        case .compare, .sources, .skins, .recipes, .account: nil
         }
     }
 
@@ -235,6 +238,9 @@ struct MacSidebar: View {
             }
             Section("Look") {
                 Label("Skins", systemImage: "paintbrush").tag(MacSection.skins)
+            }
+            Section("You") {
+                Label("Account", systemImage: "person.crop.circle").tag(MacSection.account)
             }
         }
         .listStyle(.sidebar)
