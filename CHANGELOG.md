@@ -7,6 +7,13 @@ release yet, so each date is the day that version was built.
 bump the version in `package.json`, rename that section to `## <version> - <date>`. `npm test` fails if the
 running version has no entry here.
 
+## Unreleased
+
+### Fixed
+
+- Cooking along shows every ingredient in the recipe, and says what a step does to a food once, even when a later
+  step does it again.
+
 ## 0.12.0 - 2026-12-26
 
 ### Added

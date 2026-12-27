@@ -34,25 +34,33 @@ export function formOf(prepMethod: string): Form | null {
 /**
  * The stages of cooking a recipe, in order. Every prep note the engine gave lands on exactly one stage.
  * @param page [Cookable] the recipe as its page shows it
- * @return [CookStage[]] one for each step, or one for each ingredient when the recipe has no steps
+ * @return [CookStage[]] one for each step, then one for each ingredient no step uses: every ingredient, when the recipe has no steps
  */
 export function cookStages(page: Cookable): CookStage[] {
   const { rows, steps } = page.grid;
   const food = (r: (typeof rows)[number]): CookFood => ({ slug: r.ingredientSlug, grams: r.grams, prepMethod: r.prepMethod });
   const notes = (slug: string, method: string | null) => page.profile.prep.filter((p) => p.ingredientSlug === slug && p.method === method);
-  if (steps.length === 0) {
-    return rows.map((r) => ({ step: null, title: null, prepMethod: r.prepMethod, foods: [food(r)], prep: notes(r.ingredientSlug, r.prepMethod) }));
-  }
+  // A note shows on the first stage that does what it says. A later stage doing the same to the same food, whether a
+  // step or a second listing of that food, shows the food without it.
+  const placed = new Set<PrepNote>();
+  const unplaced = (found: PrepNote[]) =>
+    found.filter((p) => {
+      if (placed.has(p)) return false;
+      placed.add(p);
+      return true;
+    });
   const prepared = new Set<string>();
-  return steps.map((s) => {
+  const stepStages = steps.map((s) => {
     const used = s.cells.flatMap((c) => rows.slice(c.rowStart, c.rowStart + c.rowSpan));
     const prep = used.flatMap((r) => {
       const own = prepared.has(r.recipeIngredientId) || r.prepMethod === s.prepMethod ? [] : notes(r.ingredientSlug, r.prepMethod);
       prepared.add(r.recipeIngredientId);
-      return [...own, ...notes(r.ingredientSlug, s.prepMethod)];
+      return unplaced([...own, ...notes(r.ingredientSlug, s.prepMethod)]);
     });
     return { step: s.position, title: page.stepTitles[s.position], prepMethod: s.prepMethod, foods: used.map(food), prep };
   });
+  const unused = rows.filter((r) => !prepared.has(r.recipeIngredientId));
+  return [...stepStages, ...unused.map((r) => ({ step: null, title: null, prepMethod: r.prepMethod, foods: [food(r)], prep: unplaced(notes(r.ingredientSlug, r.prepMethod)) }))];
 }
 
 /**
