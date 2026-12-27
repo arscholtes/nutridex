@@ -76,6 +76,18 @@ describe("the stages of cooking along", () => {
     ], [note("kale", "boiled")]));
     expect(stages.map((s) => [s.foods.map((f) => f.slug), s.prep.length])).toEqual([[["kale"], 1], [["kale"], 0]]);
   });
+
+  test("a food listed twice the same way shows its notes once, though a step uses only one of the two", () => {
+    const p = page([["kale", "boiled"]], [{ title: "Boil", prep: "boiled", uses: ["kale"] }], [note("kale", "boiled")]);
+    p.grid.rows.push({ ...p.grid.rows[0], recipeIngredientId: "ri-kale-2" });
+    expect(cookStages(p).map((s) => [s.step, s.prep.length])).toEqual([[1, 1], [null, 0]]);
+  });
+
+  test("a food listed twice the same way in a recipe with no steps shows its notes once", () => {
+    const p = page([["carrot", "juiced"]], [], [note("carrot", "juiced")]);
+    p.grid.rows.push({ ...p.grid.rows[0], recipeIngredientId: "ri-carrot-2" });
+    expect(cookStages(p).map((s) => [s.foods.map((f) => f.slug), s.prep.length])).toEqual([[["carrot"], 1], [["carrot"], 0]]);
+  });
 });
 
 describe("the form a food was had in", () => {
