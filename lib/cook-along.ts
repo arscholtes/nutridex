@@ -7,7 +7,7 @@ import type { RecipePage } from "./db/recipes.ts";
 export type CookFood = { slug: string; grams: number; prepMethod: string };
 
 export type CookStage = {
-  /** The step's place in the recipe; null for a stage that prepares one ingredient of a recipe with no steps. */
+  /** The step's place in the recipe; null for a stage that prepares one ingredient no step uses, as every ingredient is in a recipe with no steps. */
   step: number | null;
   /** The step's title; null where the stage is an ingredient's own preparation. */
   title: string | null;
