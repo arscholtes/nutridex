@@ -60,6 +60,22 @@ describe("the stages of cooking along", () => {
     const stages = cookStages(page([["egg", "raw"], ["carrot", "raw"]], [{ title: "Chill", prep: null, uses: [] }]));
     expect(stages[0].foods.map((f) => f.slug)).toEqual(["egg", "carrot"]);
   });
+
+  test("an ingredient no step uses gets its own stage after the last step, with its own preparation's notes", () => {
+    const stages = cookStages(page([["kale", "raw"], ["lemon", "juiced"]], [{ title: "Boil", prep: "boiled", uses: ["kale"] }], [note("kale", "boiled"), note("lemon", "juiced")]));
+    expect(stages.map((s) => [s.step, s.title, s.prepMethod, s.foods.map((f) => f.slug), s.prep.map((p) => [p.ingredientSlug, p.method])])).toEqual([
+      [1, "Boil", "boiled", ["kale"], [["kale", "boiled"]]],
+      [null, null, "juiced", ["lemon"], [["lemon", "juiced"]]],
+    ]);
+  });
+
+  test("a step that does again what an earlier step did to a food adds no second copy of its notes", () => {
+    const stages = cookStages(page([["kale", "raw"]], [
+      { title: "Boil", prep: "boiled", uses: ["kale"] },
+      { title: "Boil again", prep: "boiled", uses: ["kale"] },
+    ], [note("kale", "boiled")]));
+    expect(stages.map((s) => [s.foods.map((f) => f.slug), s.prep.length])).toEqual([[["kale"], 1], [["kale"], 0]]);
+  });
 });
 
 describe("the form a food was had in", () => {
