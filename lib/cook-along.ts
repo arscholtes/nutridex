@@ -40,7 +40,8 @@ export function cookStages(page: Cookable): CookStage[] {
   const { rows, steps } = page.grid;
   const food = (r: (typeof rows)[number]): CookFood => ({ slug: r.ingredientSlug, grams: r.grams, prepMethod: r.prepMethod });
   const notes = (slug: string, method: string | null) => page.profile.prep.filter((p) => p.ingredientSlug === slug && p.method === method);
-  // A step that does again what an earlier step did to a food shows the food, and not the engine's notes a second time.
+  // A note shows on the first stage that does what it says. A later stage doing the same to the same food, whether a
+  // step or a second listing of that food, shows the food without it.
   const placed = new Set<PrepNote>();
   const unplaced = (found: PrepNote[]) =>
     found.filter((p) => {
@@ -59,7 +60,7 @@ export function cookStages(page: Cookable): CookStage[] {
     return { step: s.position, title: page.stepTitles[s.position], prepMethod: s.prepMethod, foods: used.map(food), prep };
   });
   const unused = rows.filter((r) => !prepared.has(r.recipeIngredientId));
-  return [...stepStages, ...unused.map((r) => ({ step: null, title: null, prepMethod: r.prepMethod, foods: [food(r)], prep: notes(r.ingredientSlug, r.prepMethod) }))];
+  return [...stepStages, ...unused.map((r) => ({ step: null, title: null, prepMethod: r.prepMethod, foods: [food(r)], prep: unplaced(notes(r.ingredientSlug, r.prepMethod)) }))];
 }
 
 /**
