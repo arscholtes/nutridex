@@ -8,7 +8,8 @@ struct Session: Codable, Equatable {
     let expiresAt: Date
 }
 
-/// Where this device keeps its session: the Keychain, on this device only and never in a backup.
+/// Where this device keeps its session: the Keychain. On iPhone and iPad the item never moves to another device; on the Mac
+/// it is in the login keychain, where "this device only" does not apply.
 struct SessionStore {
     let service: String
 
