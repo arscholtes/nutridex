@@ -52,7 +52,10 @@ extension APITransportTests {
         return try #require(try JSONSerialization.jsonObject(with: body) as? [String: String])
     }
 
-    private var sessionReply: String { #"{"token":"t9","email":"fay@example.com","expiresAt":"2026-12-31T00:00:00.000Z"}"# }
+    /// The server's reply to a sign-in, with a session that runs a day past now, so it is still current whenever the test runs.
+    private var sessionReply: String {
+        #"{"token":"t9","email":"fay@example.com","expiresAt":"\#(UploadItem.dateFormat.string(from: .now.addingTimeInterval(86_400)))"}"#
+    }
 
     @Test func googlesSheetStartsOnTheServerWithTheAppsChallenge() throws {
         #expect(try transport().googleStart(challenge: "C").absoluteString == "http://dex.test/api/v1/session/start?provider=google&challenge=C")
