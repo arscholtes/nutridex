@@ -9,14 +9,16 @@ private final class TwoPeople: DexTransport {
     var foods = ["a@example.com": ["carrot", "kale"], "b@example.com": ["egg"]]
     /// Runs once while an answer is on its way back, after the server has done its part.
     var whileWaiting: (() async -> Void)?
+    /// Runs once while a skin is asked for or saved, which then fails.
+    var whileSkinFails: (() async -> Void)?
 
     func googleStart(challenge: String) throws -> URL { URL(string: "https://dex.test/start")! }
     func requestCode(email: String) async throws {}
     func signIn(_ proof: SignInProof) async throws { signedInEmail = next }
     func signOut() async { signedInEmail = nil }
     func deleteAccount() async throws { signedInEmail = nil }
-    func fetchSkin() async throws -> String? { nil }
-    func saveSkin(_ id: String) async throws {}
+    func fetchSkin() async throws -> String? { try await answerForSkin(); return nil }
+    func saveSkin(_ id: String) async throws { try await answerForSkin() }
 
     func upload(_ items: [UploadItem]) async throws -> UploadResponse {
         let who = try whoIsAsking()
@@ -35,6 +37,13 @@ private final class TwoPeople: DexTransport {
     private func whoIsAsking() throws -> String {
         guard let signedInEmail else { throw EncounterProblem.signedOut }
         return signedInEmail
+    }
+
+    private func answerForSkin() async throws {
+        guard let run = whileSkinFails else { return }
+        whileSkinFails = nil
+        await run()
+        throw EncounterProblem("no skin today")
     }
 
     private func interrupt() async {
@@ -106,6 +115,26 @@ struct SharedDeviceTests {
         await game.sync()
         #expect(foods(game).isEmpty)
         #expect(game.unlocking == nil)
+    }
+
+    @Test func aSkinThatCannotBeFetchedAfterSigningOutWarnsNobody() async throws {
+        let game = launch()
+        try await signedIn(as: "a@example.com", in: game)
+        server.whileSkinFails = { await game.signOut() }
+        await game.sync()
+        #expect(game.skinProblem == nil)
+    }
+
+    @Test func aSkinThatCannotBeSavedAfterSomeoneElseSignsInWarnsNobody() async throws {
+        let game = launch()
+        try await signedIn(as: "a@example.com", in: game)
+        server.whileSkinFails = {
+            await game.signOut()
+            try? await signedIn(as: "b@example.com", in: game)
+        }
+        await game.choose(skin: Dex.bundled.skins[1])
+        #expect(game.skinProblem == nil)
+        #expect(foods(game) == ["egg"])
     }
 
     @Test func anUploadThatGotThroughBeforeSigningOutLeavesTheDeviceToo() async throws {
