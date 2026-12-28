@@ -237,6 +237,7 @@ final class DexGame {
                 skinProblem = nil
             }
         } catch {
+            guard signedInEmail == account else { return }
             skinProblem = (error as? EncounterProblem)?.message ?? error.localizedDescription
         }
         do {
@@ -257,10 +258,11 @@ final class DexGame {
     func choose(skin: DexSkin) async {
         skins.choose(skin)
         // Signed out, the choice waits here and goes up when you sign in.
-        guard isSignedIn else { return }
+        guard let account = signedInEmail else { return }
         do {
             try await sendSkin()
         } catch {
+            guard signedInEmail == account else { return }
             skinProblem = (error as? EncounterProblem)?.message ?? error.localizedDescription
         }
     }
