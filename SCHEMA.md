@@ -58,7 +58,7 @@ One row for each food someone owns: a food they have had at least once. `encount
 
 `owner_id` is the signed-in person: the id the sign-in service (Supabase Auth, the `auth` schema of the hosted database) gives them. NutriDex does not own that fact and keeps no copy of the account, so there is no foreign key. On the web a signed-in person writes their own rows. Rows with no owner are the one record the native apps share: they write it only through `POST /api/encounters`, which needs the upload token. One row per owner and food.
 
-Devices also hold a working copy (`encounteredFoods` in `UserDefaults`, or a cookie on the web) so the game works offline and new encounters can wait to be uploaded. On the next sync a device adds what the server has, and this table is the record.
+Devices also hold a working copy (`encounteredFoods` in `UserDefaults`, or a cookie on the web) so the game works offline and new encounters can wait to be uploaded. On the next sync a device adds what the server has, and this table is the record. The native apps also keep which account's foods those are (`encounterOwner`, its email), so another person signing in on the same device starts without them.
 
 | Column | Type | Null | Default |
 | --- | --- | --- | --- |

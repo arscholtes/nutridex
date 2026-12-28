@@ -152,6 +152,8 @@ final class DexGame {
         self.transport = transport
         self.skins = skins
         signedInEmail = transport.signedInEmail
+        guard let signedInEmail else { return }
+        if store.owner == nil { store.adopt(by: signedInEmail) } else { store.claim(by: signedInEmail) }
     }
 
     var isSignedIn: Bool { signedInEmail != nil }
@@ -161,6 +163,7 @@ final class DexGame {
     func signIn(_ proof: SignInProof) async throws {
         try await transport.signIn(proof)
         signedInEmail = transport.signedInEmail
+        if let signedInEmail, store.claim(by: signedInEmail) { clearQueue() }
         await upload()
         await sync()
     }
@@ -180,11 +183,15 @@ final class DexGame {
     private func leaveAccount() {
         signedInEmail = transport.signedInEmail
         store.forgetUploaded()
-        queue = []
-        queueTotal = 0
+        clearQueue()
         uploadError = nil
         syncProblem = nil
         skinProblem = nil
+    }
+
+    private func clearQueue() {
+        queue = []
+        queueTotal = 0
     }
 
     /// The food whose unlock animation is on screen.
@@ -197,15 +204,19 @@ final class DexGame {
     func upload() async {
         let pending = store.pending
         guard !pending.isEmpty else { return }
+        let account = signedInEmail
         isUploading = true
         defer { isUploading = false }
         do {
             let response = try await transport.upload(pending)
+            // Someone signed out while it was going up: the foods are in that account, and this device lets go of them.
+            guard signedInEmail == account else { return store.surrender(pending) }
             store.merge(response.encounters)
             store.sent(pending)
             uploadError = nil
             playAwaitingUnlocks()
         } catch {
+            guard signedInEmail == account else { return }
             uploadError = (error as? EncounterProblem)?.message ?? error.localizedDescription
             signedInEmail = transport.signedInEmail
         }
@@ -214,23 +225,29 @@ final class DexGame {
     /// Picks up what has arrived from other devices and plays it. Not reaching the server leaves the game as it is.
     func sync() async {
         // A signed-out device keeps to itself: nothing to fetch, and nothing to warn about.
-        guard isSignedIn else { return }
+        guard let account = signedInEmail else { return }
         // The skin comes first, so an unlock that follows is drawn in the look it will finish in.
         do {
             if skins.unsent {
                 try await sendSkin()
             } else {
-                skins.received(try await transport.fetchSkin())
+                let chosen = try await transport.fetchSkin()
+                guard signedInEmail == account else { return }
+                skins.received(chosen)
                 skinProblem = nil
             }
         } catch {
             skinProblem = (error as? EncounterProblem)?.message ?? error.localizedDescription
         }
         do {
-            store.merge(try await transport.fetch())
+            let held = try await transport.fetch()
+            // An answer for someone who has signed out since is not for whoever is here now.
+            guard signedInEmail == account else { return }
+            store.merge(held)
             syncProblem = nil
             playAwaitingUnlocks()
         } catch {
+            guard signedInEmail == account else { return }
             syncProblem = (error as? EncounterProblem)?.message ?? error.localizedDescription
         }
         signedInEmail = transport.signedInEmail

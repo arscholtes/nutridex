@@ -11,6 +11,7 @@ running version has no entry here.
 
 ### Fixed
 
+- On a shared iPhone, iPad or Mac, one person's foods no longer show up in the next person's dex.
 - Cooking along shows every ingredient in the recipe, and says what a step does to a food once, even when a later
   step does it again.
 
