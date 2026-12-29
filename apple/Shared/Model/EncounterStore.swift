@@ -19,15 +19,19 @@ final class EncounterStore {
     private static let key = "encounterRecords"
     private static let cookedKey = "cookedCatches"
     private static let unreadableKey = "encounterRecords.unreadable"
+    private static let ownerKey = "encounterOwner"
 
     private let defaults: UserDefaults
     private(set) var records: [String: EncounterRecord]
     /// Foods had in a recipe that have not been uploaded yet. The server keeps every catch; this device keeps only what is waiting.
     private(set) var cooked: [UploadItem]
+    /// The account the uploaded foods here came from, by its email. Nil when there is none, or when it was never written down.
+    private(set) var owner: String?
 
     /// - Parameter defaults: where this device keeps its copy
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        owner = defaults.string(forKey: Self.ownerKey)
         cooked = defaults.data(forKey: Self.cookedKey).flatMap { try? JSONDecoder().decode([UploadItem].self, from: $0) } ?? []
         guard let saved = defaults.data(forKey: Self.key) else {
             records = [:]
@@ -106,7 +110,36 @@ final class EncounterStore {
     /// Forgets every food the account holds, keeping only what still waits to upload. Signing out does this.
     func forgetUploaded() {
         records = records.filter { $0.value.uploadedAt == nil }
+        setOwner(nil)
         save()
+    }
+
+    /// Makes an account the owner of what is here. Uploaded foods from any other account, or from one never written down, leave first.
+    /// - Returns: true when the owner changed
+    @discardableResult
+    func claim(by account: String) -> Bool {
+        guard owner != account else { return false }
+        forgetUploaded()
+        setOwner(account)
+        return true
+    }
+
+    /// Writes down whose foods these are on a device that is already signed in and never kept a note of it.
+    func adopt(by account: String) {
+        setOwner(account)
+    }
+
+    /// Lets go of foods that reached an account no longer signed in here. They are safe there.
+    func surrender(_ items: [UploadItem]) {
+        for item in items where records[item.food].map({ $0.uploadedAt == nil && UploadItem.dateFormat.string(from: $0.encounteredAt) == item.encounteredAt }) == true {
+            records[item.food] = nil
+        }
+        sent(items)
+    }
+
+    private func setOwner(_ account: String?) {
+        owner = account
+        defaults.set(account, forKey: Self.ownerKey)
     }
 
     func celebrate(food: String) {
